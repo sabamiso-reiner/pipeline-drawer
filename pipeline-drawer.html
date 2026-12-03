@@ -45,11 +45,15 @@
   button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
   main { flex: 1; display: grid; grid-template-columns: minmax(320px, 38%) 1fr; min-height: 0; }
   #left { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
-  #src { flex: 1; width: 100%; resize: none; border: 0; padding: 10px 12px; font: 13px/1.55 Consolas, "BIZ UDGothic", "MS Gothic", monospace; background: #fff; color: var(--text); outline: none; tab-size: 4; white-space: pre; }
+  #editor { flex: 1; display: flex; min-height: 0; background: #fff; }
+  #gutter { flex: none; min-width: 3.2em; overflow: hidden; padding: 10px 8px 10px 6px; font: 13px/1.55 Consolas, "BIZ UDGothic", "MS Gothic", monospace; color: #9aa1ad; background: #f6f7f9; border-right: 1px solid #e4e6ea; text-align: right; white-space: pre; user-select: none; }
+  #src { flex: 1; min-width: 0; resize: none; border: 0; padding: 10px 12px; font: 13px/1.55 Consolas, "BIZ UDGothic", "MS Gothic", monospace; background: #fff; color: var(--text); outline: none; tab-size: 4; white-space: pre; }
   #errors { color: var(--err); font-size: 12px; padding: 4px 12px; max-height: 90px; overflow: auto; background: #fff5f5; border-top: 1px solid var(--border); }
   #errors:empty { display: none; }
   details { border-top: 1px solid var(--border); background: var(--panel); max-height: 45%; overflow: auto; }
-  summary { padding: 6px 12px; cursor: pointer; color: var(--muted); }
+  /* stays at the top of the open reference while it scrolls, so it can be folded from anywhere */
+  summary { padding: 6px 12px; cursor: pointer; color: var(--muted); position: sticky; top: 0; z-index: 1; background: var(--panel); }
+  details[open] summary { border-bottom: 1px solid #eee; }
   #help { padding: 0 12px 10px; font-size: 12.5px; }
   #help code, #help pre { font-family: Consolas, monospace; background: #f1f3f5; border-radius: 4px; }
   #help code { padding: 0 3px; }
@@ -133,7 +137,7 @@
 </header>
 <main>
   <section id="left">
-    <textarea id="src" spellcheck="false"></textarea>
+    <div id="editor"><div id="gutter" aria-hidden="true"></div><textarea id="src" spellcheck="false"></textarea></div>
     <div id="errors"></div>
     <details>
       <summary>記法リファレンス</summary>
@@ -161,14 +165,15 @@
           <tr><td><code>set slotW=95 rowH=30.5 ...</code></td><td>寸法・フォント等（下記）</td></tr>
           <tr><td><code>vline 0 1 6</code></td><td>縦の破線</td></tr>
           <tr><td><code>vline 3 top="t1" bottom="検証終了" color=#c00000 size=20</code></td><td>破線の上・下に文字（<code>\n</code> で改行。color は線と文字の色）</td></tr>
-          <tr><td><code>text x y "文字\n2行目" color=#f00 size=24 align=left|center|right border=#2e75b6 bold</code></td><td>注釈テキスト（y は縦中心）</td></tr>
+          <tr><td><code>text x y "文字\n2行目" color=#f00 size=24 align=left|center|right border=#2e75b6 bold</code></td><td>注釈テキスト（y は縦中心）。<code>size</code> でその text の文字の大きさ、<code>set textSize=</code> ですべての text の大きさ</td></tr>
           <tr><td><code>arrow x,y -> x,y -> x,y color=#4472c4 heads=end|start|both|none</code></td><td>折れ線矢印</td></tr>
           <tr><td><code>brace y1 y2 x "ラベル" color=#0070c0</code></td><td>右側の括弧＋ラベル</td></tr>
-          <tr><td><code>legend x y</code> / <code>legend off</code></td><td>凡例の位置（左上）</td></tr>
+          <tr><td><code>legend x y</code> / <code>legend off</code></td><td>凡例の位置（左上）。プレビューの凡例をドラッグしても動かせます</td></tr>
           <tr><td><code>caption "図の説明"</code></td><td>図の下のキャプション</td></tr>
           <tr><td><code>//</code> または行頭 <code>#</code></td><td>コメント</td></tr>
         </table>
-        <p><b>set のキー</b>：<code>slotW rowH labelW(=命令名の枠の最小幅。長い名前は自動で広がる) labelGap fontSize stageFontSize legendSize legendGap font stageFont cylH cap stroke strokeW rowBorder rowBorderW axis(=cycle|none) labels(=on|off) slots pad pptx(=4:3|16:9) pptxX pptxY pptxW</code></p>
+        <p><b>text の既定値</b>：大きさ＝<code>fontSize</code>（<code>size=</code> / <code>set textSize=</code> で変更）、色＝黒、<code>align=left</code>（x が左端）、太字なし、枠線なし、背景なし（<code>border</code> だけなら白）、フォント＝<code>font</code>、y は文字の縦の中心。変えられないもの：行間＝大きさの 1.2 倍、枠線の太さ＝2、枠と文字の余白＝左右 4・上下 3</p>
+        <p><b>set のキー</b>：<code>slotW rowH labelW(=命令名の枠の最小幅。長い名前は自動で広がる) labelGap fontSize stageFontSize textSize(=text の文字サイズ。既定は fontSize と同じ) legendSize legendGap font stageFont cylH cap stroke strokeW rowBorder rowBorderW axis(=cycle|none) labels(=on|off) slots pad pptx(=4:3|16:9) pptxX pptxY pptxW</code></p>
       </div>
     </details>
   </section>
@@ -268,7 +273,7 @@ vline 0
 
 // ============================================================ parser
 const DEFAULTS = {
-  slotW: 95, rowH: 30.5, labelW: 230, labelGap: 3, fontSize: 22, stageFontSize: 21,
+  slotW: 95, rowH: 30.5, labelW: 230, labelGap: 3, fontSize: 22, stageFontSize: 21, textSize: null,
   legendSize: 26, legendGap: 1.3, font: "メイリオ", stageFont: "Times New Roman",
   cylH: 0.9, cap: 0.3, stroke: "#000000", strokeW: 1.2, rowBorder: "#1f3864", rowBorderW: 2,
   axis: "cycle", labels: "on", slots: 0, pad: 12, pptx: "4:3", pptxX: null, pptxY: null, pptxW: null,
@@ -304,8 +309,10 @@ function stripComment(line) {
   return line;
 }
 
+const SRC_LISTS = ["vlines", "texts", "arrows", "braces", "captions"];
 function parse(src) {
-  const D = { set: { ...DEFAULTS }, types: {}, styles: {}, legendOrder: [], rows: [], vlines: [], texts: [], arrows: [], braces: [], legend: null, legendOff: false, captions: [], errors: [] };
+  const D = { set: { ...DEFAULTS }, types: {}, styles: {}, legendOrder: [], rows: [], vlines: [], texts: [], arrows: [], braces: [], legend: null, legendOff: false, captions: [], errors: [],
+    defLns: {}, legendLn: null };   // source lines of type / style definitions ("type:name") and of the legend line
   const defStyle = (name, o, builtin) => {
     D.styles[name] = { fill: "#d9d9d9", text: "#000000", stroke: null, ...(D.styles[name] || {}), ...o };
     if (!builtin && o.legend && !D.legendOrder.some(e => e.kind === "style" && e.name === name)) D.legendOrder.push({ kind: "style", name });
@@ -325,14 +332,21 @@ function parse(src) {
     const line = stripComment(raw).trim();
     if (!line) return;
     try {
-      if (line.includes("|") && !/^(text|caption|brace)\b/.test(line)) { pendingRows.push({ line, ln: i + 1 }); return; }
+      // off: where the trimmed line starts in the raw line (stage columns are reported in raw-line columns)
+      if (line.includes("|") && !/^(text|caption|brace)\b/.test(line)) { pendingRows.push({ line, ln: i + 1, off: raw.length - raw.trimStart().length }); return; }
       const { pos, kv } = tokenize(line);
       const cmd = pos.shift().str.toLowerCase();
+      // remember the source line of everything this line adds, so the preview can show what the caret's line draws
+      const before = SRC_LISTS.map(k => D[k].length);
+      try { runCmd(cmd, pos, kv); }
+      finally { SRC_LISTS.forEach((k, j) => { for (const o of D[k].slice(before[j])) o.ln = i + 1; }); }
+    } catch (e) { D.errors.push(`${i + 1}行目: ${e.message}`); }
+    function runCmd(cmd, pos, kv) {
       switch (cmd) {
         case "set":
           for (const [k, v] of Object.entries(kv)) {
             if (!(k in DEFAULTS)) throw new Error(`set: 不明なキー "${k}"`);
-            D.set[k] = (typeof DEFAULTS[k] === "number" || ["pptxX", "pptxY", "pptxW"].includes(k)) ? num(v, k) : v;
+            D.set[k] = (typeof DEFAULTS[k] === "number" || ["textSize", "pptxX", "pptxY", "pptxW"].includes(k)) ? num(v, k) : v;
           }
           break;
         case "type": case "style": {
@@ -340,6 +354,7 @@ function parse(src) {
           const o = {};
           for (const k of ["fill", "text", "stroke", "legend"]) if (kv[k] !== undefined) o[k] = kv[k];
           (cmd === "type" ? defType : defStyle)(pos[0].str, o);
+          (D.defLns[cmd + ":" + pos[0].str] ||= []).push(i + 1);
           break;
         }
         case "vline":
@@ -372,7 +387,7 @@ function parse(src) {
         }
         case "legend":
           if (pos[0] && pos[0].str === "off") D.legendOff = true;
-          else D.legend = { x: num(pos[0]?.str, "legend x"), y: num(pos[1]?.str, "legend y") };
+          else { D.legend = { x: num(pos[0]?.str, "legend x"), y: num(pos[1]?.str, "legend y") }; D.legendLn = i + 1; }
           break;
         case "caption":
           if (!pos.length) throw new Error('caption "文字" の形式です');
@@ -381,21 +396,26 @@ function parse(src) {
         default:
           throw new Error(`不明なコマンド "${cmd}"（命令行なら | で区切ってください）`);
       }
-    } catch (e) { D.errors.push(`${i + 1}行目: ${e.message}`); }
+    }
   });
 
   // rows are parsed after all type/style definitions so order does not matter
-  for (const { line, ln } of pendingRows) {
-    try { D.rows.push(parseRow(line, D, msg => D.errors.push(`${ln}行目: ${msg}`))); }
-    catch (e) { D.errors.push(`${ln}行目: ${e.message}`); D.rows.push({ label: "", type: "normal", cells: [], end: 0 }); }
+  for (const { line, ln, off } of pendingRows) {
+    let r;
+    try { r = parseRow(line, D, msg => D.errors.push(`${ln}行目: ${msg}`), off); }
+    catch (e) { D.errors.push(`${ln}行目: ${e.message}`); r = { label: "", type: "normal", cells: [], end: 0 }; }
+    r.ln = ln;
+    D.rows.push(r);
   }
   return D;
 }
 
 // problems inside a row (unknown type/style, half-typed token) are reported via warn() and drawn with defaults,
 // so the rest of the row stays visible while the user is still typing
-function parseRow(line, D, warn = () => {}) {
+// off: column of line[0] in the source line; each cell gets c0 / c1, the columns of the token that made it
+function parseRow(line, D, warn = () => {}, off = 0) {
   const parts = line.split("|").map(s => s.trim());
+  const sIdx = line.lastIndexOf("|") + 1;
   let label, type = "normal", stages;
   if (parts.length === 2) [label, stages] = parts;
   else if (parts.length === 3) { [label, type, stages] = parts; type = type || "normal"; }
@@ -403,16 +423,17 @@ function parseRow(line, D, warn = () => {}) {
   if (!D.types[type]) { warn(`種類 "${type}" が定義されていません（type ${type} fill=... を追加）`); type = "normal"; }
   const cells = [];
   let slot = 0;
-  for (const tok of stages.split(/\s+/).filter(Boolean)) {
+  for (const tm of line.slice(sIdx).matchAll(/\S+/g)) {
+    const tok = tm[0], c0 = off + sIdx + tm.index, c1 = c0 + tok.length;
     if (/^@-?[\d.]+$/.test(tok)) { slot = Number(tok.slice(1)); continue; }
     if (tok === "-" || tok === "_") { slot++; continue; }
     if (tok === "..." || tok === "…" || tok === "・・・") {
       const prev = cells[cells.length - 1];
-      if (prev && prev.kind === "dots" && prev.n === 3 && prev.slot + prev.span === slot) prev.span++;
-      else cells.push({ kind: "dots", slot, span: 1, n: 3 });
+      if (prev && prev.kind === "dots" && prev.n === 3 && prev.slot + prev.span === slot) { prev.span++; prev.c1 = c1; }
+      else cells.push({ kind: "dots", slot, span: 1, n: 3, c0, c1 });
       slot++; continue;
     }
-    if (tok === "." || tok === "・") { cells.push({ kind: "dots", slot, span: 1, n: 1 }); slot++; continue; }
+    if (tok === "." || tok === "・") { cells.push({ kind: "dots", slot, span: 1, n: 1, c0, c1 }); slot++; continue; }
     let m = tok.match(/^([^{}*]*)(?:\{(#[0-9a-fA-F]{3,8}|[\w-]+)\})?(?:\*(\d+))?$/);
     if (!m) {
       // e.g. "EX{#f" or "EX{#f}" while typing: keep the stage, ignore the broken {...} part
@@ -432,7 +453,7 @@ function parseRow(line, D, warn = () => {}) {
       style = "stage";
     }
     const rep = m[3] ? Number(m[3]) : 1;
-    for (let r = 0; r < rep; r++) cells.push({ kind: "stage", slot: slot++, label: m[1], style });
+    for (let r = 0; r < rep; r++) cells.push({ kind: "stage", slot: slot++, label: m[1], style, c0, c1 });
   }
   return { label, type, cells, end: slot };
 }
@@ -458,6 +479,18 @@ function lighten(hex, t) {
   return "#" + v.map(x => x.toString(16).padStart(2, "0")).join("");
 }
 
+// area a primitive covers, [x0, y0, x1, y1] in px (lines include room for arrowheads)
+function pbox(p) {
+  if (p.k === "rect" || p.k === "cyl") return [p.x, p.y, p.x + p.w, p.y + p.h];
+  if (p.k === "dot") return [p.x - p.r, p.y - p.r, p.x + p.r, p.y + p.r];
+  if (p.k === "line") {
+    const xs = p.pts.map(q => q[0]), ys = p.pts.map(q => q[1]);
+    return [Math.min(...xs) - 6, Math.min(...ys) - 6, Math.max(...xs) + 6, Math.max(...ys) + 6];
+  }
+  const l = p.anchor === "start" ? p.x : p.anchor === "middle" ? p.x - p.w / 2 : p.x - p.w;   // text
+  return [l, p.y - p.size * 0.65, l + p.w, p.y + p.size * 0.65];
+}
+
 function layout(D) {
   const S = D.set, P = [];
   const labelsOn = S.labels !== "off";
@@ -472,6 +505,8 @@ function layout(D) {
 
   const txt = (x, y, str, o) => P.push({ k: "text", x, y, str, size: o.size, color: normColor(o.color || "#000"), font: o.font || S.font, bold: !!o.bold, anchor: o.anchor || "start",
     w: measure(str, o.size, o.font || S.font, !!o.bold) });
+  // own: the source line that drew P[from..] (one item, outlined as one box); refs (set per primitive): type / style lines it uses
+  const tag = (from, own) => { if (own) for (const p of P.slice(from)) { p.own = own; p.gid = from; } };
   const cyl = (x, y, w, style, label) => {
     const st = D.styles[style];
     P.push({ k: "cyl", x, y, w, h, rx, fill: normColor(st.fill), face: lighten(st.fill, 0.3), stroke: normColor(st.stroke || S.stroke), sw: S.strokeW,
@@ -484,6 +519,7 @@ function layout(D) {
   // labels above / below each vline (top="t1" bottom="検証終了"); multi-line labels grow away from the line
   let labelBottom = ay;
   for (const v of D.vlines) {
+    const from = P.length;
     P.push({ k: "line", pts: [[X(v.x), Y(0)], [X(v.x), ay]], stroke: normColor(v.color || S.stroke), sw: S.strokeW, dash: true, heads: "none" });
     const size = v.size || S.fontSize, lh = size * 1.2, color = v.color || "#000000";
     if (v.top) {
@@ -495,40 +531,49 @@ function layout(D) {
       lines.forEach((l, i) => txt(X(v.x), ay + size * 0.7 + i * lh, l, { size, color, anchor: "middle" }));
       labelBottom = Math.max(labelBottom, ay + size * 0.7 + (lines.length - 1) * lh + size * 0.5);
     }
+    tag(from, v.ln);
   }
 
   // instruction rows
   D.rows.forEach((r, k) => {
-    const t = D.types[r.type];
+    const t = D.types[r.type], from = P.length;
     if (labelsOn) {
-      P.push({ k: "rect", x: 0, y: Y(k), w: lw, h: S.rowH, fill: normColor(t.fill), stroke: normColor(S.rowBorder), sw: S.rowBorderW });
+      P.push({ k: "rect", x: 0, y: Y(k), w: lw, h: S.rowH, fill: normColor(t.fill), stroke: normColor(S.rowBorder), sw: S.rowBorderW,
+        refs: D.defLns["type:" + r.type] });
       if (r.label) txt(6, Y(k) + S.rowH / 2, r.label, { size: S.fontSize, color: t.text });
     }
     const top = Y(k) + (S.rowH - h) / 2, cy = Y(k) + S.rowH / 2;
     // right-to-left so that each stage's left face (hole) sits underneath the stage to its left
     for (const c of [...r.cells].reverse()) {
-      if (c.kind === "stage") cyl(X(c.slot), top, S.slotW + rx, c.style, c.label);
+      const at = P.length;
+      if (c.kind === "stage") { cyl(X(c.slot), top, S.slotW + rx, c.style, c.label); P[at].refs = D.defLns["style:" + c.style]; }
       else {
         const span = c.span * S.slotW, cx = X(c.slot) + span / 2 + rx / 2;
         const gap = Math.min(S.slotW * 0.42, span / 3.2), dr = Math.max(1.5, S.rowH * 0.085);
         const xs = c.n === 1 ? [cx] : [cx - gap, cx, cx + gap];
         for (const x of xs) P.push({ k: "dot", x, y: cy, r: dr, fill: normColor(S.stroke) });
       }
+      for (const p of P.slice(at)) p.col = [c.c0, c.c1];
     }
+    tag(from, r.ln);
   });
 
   // axis
   if (S.axis !== "none") {
     const ax2 = X(maxSlot) + S.slotW * 0.9;
-    P.push({ k: "line", pts: [[0, ay], [ax2, ay]], stroke: normColor(S.stroke), sw: 2.5, heads: "end" });
-    txt(ax2, ay - S.rowH * 0.5, S.axis, { size: S.fontSize, font: S.stageFont, anchor: "end" });
+    const aw = 2.5, head = 4.5 * aw;   // arrowhead length = markerWidth × line width (see toSVG)
+    P.push({ k: "line", pts: [[0, ay], [ax2, ay]], stroke: normColor(S.stroke), sw: aw, heads: "end" });
+    // label above the line, ending where the arrowhead starts and clear of its top (text spans about ±0.6 × size)
+    txt(ax2 - head - 2, ay - head / 2 - 3 - S.fontSize * 0.6, S.axis, { size: S.fontSize, font: S.stageFont, anchor: "end" });
   }
 
   // legend
+  let legendBox = null;
   if (!D.legendOff && D.legendOrder.length) {
-    const lp = D.legend || { x: maxSlot + 0.6, y: 0 };
+    const lp = D.legend || { x: maxSlot + 0.6, y: 0 }, first = P.length;
     const sw = S.slotW * 1.1, sh = S.rowH * 0.8;
     D.legendOrder.forEach((e, i) => {
+      const at = P.length;
       const x = X(lp.x), y = Y(lp.y) + i * S.rowH * S.legendGap, def = (e.kind === "style" ? D.styles : D.types)[e.name];
       if (e.kind === "style") {
         const st = D.styles[e.name], lh = sh, lrx = lh * S.cap;
@@ -537,16 +582,26 @@ function layout(D) {
         P.push({ k: "rect", x, y, w: sw, h: sh, fill: normColor(def.fill), stroke: normColor(S.rowBorder), sw: S.rowBorderW });
       }
       txt(x + sw + 6, y + sh / 2, "：" + def.legend, { size: S.legendSize });
+      // the type / style line of this entry outlines the entry as one box
+      for (const p of P.slice(at)) { p.refs = D.defLns[e.kind + ":" + e.name]; p.rgid = "lg" + i; }
     });
+    tag(first, D.legendLn);
+    // area of the legend in px, so the preview can drag it (lp: its position in slot / row units)
+    const ps = P.slice(first);
+    legendBox = { lp, first, n: ps.length, x0: X(lp.x), y0: Y(lp.y), x1: Math.max(...ps.map(p => p.x + p.w)),
+      y1: Math.max(...ps.map(p => p.k === "text" ? p.y + p.size * 0.65 : p.y + p.h)) };
   }
 
   // arrows
-  for (const a of D.arrows)
+  for (const a of D.arrows) {
     P.push({ k: "line", pts: a.pts.map(([x, y]) => [X(x), Y(y)]), stroke: normColor(a.color), sw: a.width, heads: a.heads, dash: a.dash });
+    tag(P.length - 1, a.ln);
+  }
 
   // text annotations (drawn after arrows so boxed text covers them)
   for (const t of D.texts) {
-    const size = t.size || S.fontSize, lines = t.str.split("\n"), lh = size * 1.2;
+    const from = P.length;
+    const size = t.size || S.textSize || S.fontSize, lines = t.str.split("\n"), lh = size * 1.2;
     const anchor = { left: "start", center: "middle", right: "end" }[t.align] || "start";
     const ws = lines.map(l => measure(l, size, S.font, t.bold)), mw = Math.max(...ws);
     const x = X(t.x), cy = Y(t.y);
@@ -556,16 +611,19 @@ function layout(D) {
         fill: normColor(t.fill || "#ffffff"), stroke: t.border ? normColor(t.border) : "none", sw: 2 });
     }
     lines.forEach((l, i) => txt(x, cy + (i - (lines.length - 1) / 2) * lh, l, { size, color: t.color, bold: t.bold, anchor }));
+    tag(from, t.ln);
   }
 
   // braces
   for (const b of D.braces) {
+    const from = P.length;
     const x = X(b.x), y1 = Y(b.y1), y2 = Y(b.y2), bw = S.slotW * 0.08, c = normColor(b.color);
     P.push({ k: "line", pts: [[x - bw, y1], [x, y1], [x, y2], [x - bw, y2]], stroke: c, sw: 2, heads: "none" });
     if (b.label) {
       const size = b.size || S.legendSize, lines = b.label.split("\n"), lh = size * 1.2, cy = (y1 + y2) / 2;
       lines.forEach((l, i) => txt(x + 10, cy + (i - (lines.length - 1) / 2) * lh, l, { size, color: c }));
     }
+    tag(from, b.ln);
   }
 
   // captions
@@ -574,24 +632,19 @@ function layout(D) {
     const size = c.size || S.fontSize;
     cyBase += size * 0.75;
     txt((X(0) + X(maxSlot)) / 2 + rx / 2, cyBase, c.str, { size, color: c.color, anchor: "middle" });
+    tag(P.length - 1, c.ln);
     cyBase += size * 0.6;
   }
 
   // bounds
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  const add = (a, b, c, d) => { x0 = Math.min(x0, a); y0 = Math.min(y0, b); x1 = Math.max(x1, c); y1 = Math.max(y1, d); };
   for (const p of P) {
-    if (p.k === "rect" || p.k === "cyl") add(p.x, p.y, p.x + p.w, p.y + p.h);
-    else if (p.k === "dot") add(p.x - p.r, p.y - p.r, p.x + p.r, p.y + p.r);
-    else if (p.k === "line") for (const [x, y] of p.pts) add(x - 6, y - 6, x + 6, y + 6);
-    else if (p.k === "text") {
-      const l = p.anchor === "start" ? p.x : p.anchor === "middle" ? p.x - p.w / 2 : p.x - p.w;
-      add(l, p.y - p.size * 0.65, l + p.w, p.y + p.size * 0.65);
-    }
+    const [a, b, c, d] = pbox(p);
+    x0 = Math.min(x0, a); y0 = Math.min(y0, b); x1 = Math.max(x1, c); y1 = Math.max(y1, d);
   }
   if (!isFinite(x0)) { x0 = y0 = 0; x1 = y1 = 100; }
   const pad = S.pad;
-  return { P, B: { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad }, grid: { ox, slotW: S.slotW, rowH: S.rowH } };
+  return { P, B: { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad }, grid: { ox, slotW: S.slotW, rowH: S.rowH }, legendBox };
 }
 
 // ============================================================ SVG backend
@@ -622,6 +675,9 @@ function toSVG(L) {
       body.push(`<text x="${f(p.x)}" y="${f(p.y)}" font-family='${esc(fam(p.font))}' font-size="${p.size}"${p.bold ? ' font-weight="bold"' : ""} fill="${p.color}" text-anchor="${p.anchor}" dominant-baseline="central" xml:space="preserve">${esc(p.str)}</text>`);
     }
   }
+  // group the legend so the preview can move it while it is being dragged
+  const lb = L.legendBox;
+  if (lb) body.splice(lb.first, lb.n, `<g class="legend">${body.slice(lb.first, lb.first + lb.n).join("")}</g>`);
   const defs = [...markers].map(([c, id]) => `<marker id="${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`).join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${f(B.x)} ${f(B.y)} ${f(B.w)} ${f(B.h)}" width="${f(B.w)}" height="${f(B.h)}"><defs>${defs}</defs>${body.join("")}</svg>`;
 }
@@ -718,7 +774,21 @@ function markSaved(text = src.value) {
 function updateDirty() { document.title = (isDirty() ? "● " : "") + "Pipeline Drawer"; }
 window.addEventListener("beforeunload", e => { if (isDirty()) { e.preventDefault(); e.returnValue = ""; } });
 
+// ---- line numbers beside the input (the textarea does not wrap lines, so one number per line)
+const gutter = $("gutter");
+let gutterLines = 0;
+function updateGutter() {
+  const n = src.value.split("\n").length;
+  if (n !== gutterLines) { gutterLines = n; gutter.textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n"); }
+  // room for the textarea's horizontal scrollbar, so the last numbers stay level with their lines when scrolled to the end
+  gutter.style.paddingBottom = 10 + src.offsetHeight - src.clientHeight + "px";
+  gutter.scrollTop = src.scrollTop;
+}
+src.addEventListener("input", updateGutter);
+src.addEventListener("scroll", () => { gutter.scrollTop = src.scrollTop; });
+
 function render() {
+  updateGutter();
   const D = parse(src.value);
   const L = layout(D);
   current = { D, L };
@@ -734,7 +804,45 @@ function render() {
   try { localStorage.setItem(LS_KEY, src.value); } catch (e) { /* storage unavailable */ }
   updateDirty();
   qfCheck();
+  srcHighlight();
 }
+
+// ---- while editing, outline in the preview what the caret's line draws (green), and the stage under the caret (orange).
+// A type / style line outlines the rows / stages that use it and its legend entry. Only in the preview, never exported.
+let hlLine = -1;
+function srcHighlight() {
+  const svg = preview.querySelector("svg"); if (!svg || !current) return;
+  svg.querySelector("#srcHl")?.remove();
+  if (document.activeElement !== src) { hlLine = -1; return; }
+  const v = src.value, pos = src.selectionStart;
+  const line = v.slice(0, pos).split("\n").length, col = pos - (v.lastIndexOf("\n", pos - 1) + 1);
+  const groups = new Map(), grow = (key, b) => {
+    const g = groups.get(key);
+    groups.set(key, g ? [Math.min(g[0], b[0]), Math.min(g[1], b[1]), Math.max(g[2], b[2]), Math.max(g[3], b[3])] : b);
+  };
+  current.L.P.forEach((p, i) => {
+    if (p.own === line) {
+      grow("o" + p.gid, pbox(p));
+      if (p.col && col >= p.col[0] && col <= p.col[1]) grow("caret", pbox(p));
+    } else if (p.refs && p.refs.includes(line)) grow("r" + (p.rgid ?? i), pbox(p));
+  });
+  if (!groups.size) { hlLine = -1; return; }
+  const NS = "http://www.w3.org/2000/svg", g = document.createElementNS(NS, "g");
+  g.id = "srcHl"; g.setAttribute("pointer-events", "none");
+  for (const [key, [x0, y0, x1, y1]] of groups) {
+    const caret = key === "caret", m = caret ? 2 : 4, r = document.createElementNS(NS, "rect");
+    for (const [a, val] of Object.entries({ x: x0 - m, y: y0 - m, width: x1 - x0 + 2 * m, height: y1 - y0 + 2 * m, rx: 4,
+      fill: caret ? "rgba(255,153,0,.22)" : "rgba(10,143,74,.10)", stroke: caret ? "#e67700" : "#0a8f4a",
+      "stroke-width": caret ? 3 : 2, "vector-effect": "non-scaling-stroke" })) r.setAttribute(a, f(val) || val);
+    if (caret) g.append(r); else g.prepend(r);
+  }
+  svg.append(g);
+  // when the caret moves to another line, bring the outlined part into view if the preview is zoomed in
+  if (line !== hlLine) { hlLine = line; g.firstChild.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+}
+document.addEventListener("selectionchange", () => { if (document.activeElement === src) srcHighlight(); });
+src.addEventListener("focus", srcHighlight);
+src.addEventListener("blur", srcHighlight);
 
 // ---- size controls (slotW / rowH) <-> "set" line in the source
 const SIZE_KEYS = ["slotW", "rowH"];
@@ -812,7 +920,7 @@ const AC_CMDS = [
 ];
 const AC_SET_DESC = {
   slotW: "ステージ1つの横幅", rowH: "1行の高さ", labelW: "命令名の枠の最小幅", labelGap: "命令名の枠とステージの間隔",
-  fontSize: "命令名の文字サイズ", stageFontSize: "ステージの文字サイズ", legendSize: "凡例の文字サイズ", legendGap: "凡例の行間（倍率）",
+  fontSize: "命令名の文字サイズ", stageFontSize: "ステージの文字サイズ", textSize: "text の文字サイズ（自動=fontSize）", legendSize: "凡例の文字サイズ", legendGap: "凡例の行間（倍率）",
   font: "命令名・凡例のフォント", stageFont: "ステージのフォント", cylH: "円柱の高さの割合", cap: "円柱の端の楕円の割合",
   stroke: "線の色", strokeW: "線の太さ", rowBorder: "命令名の枠線の色", rowBorderW: "命令名の枠線の太さ",
   axis: "時間軸のラベル", labels: "命令名の列", slots: "横のスロット数（0=自動）", pad: "図の周りの余白",
@@ -1811,12 +1919,78 @@ $("preset").addEventListener("change", e => {
 });
 refreshTplMenu();
 
-preview.addEventListener("mousemove", e => {
-  const svg = preview.querySelector("svg"); if (!svg || !current) return;
+const svgPoint = (svg, e) => {
   const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
-  const p = pt.matrixTransform(svg.getScreenCTM().inverse()), g = current.L.grid;
-  $("coord").textContent = `x=${((p.x - g.ox) / g.slotW).toFixed(2)}, y=${(p.y / g.rowH).toFixed(2)}`;
+  return pt.matrixTransform(svg.getScreenCTM().inverse());
+};
+const onLegend = (p, lb) => lb && p.x >= lb.x0 - 4 && p.x <= lb.x1 + 4 && p.y >= lb.y0 - 4 && p.y <= lb.y1 + 4;
+const fmtPos = v => String(Math.round(v * 10) / 10);
+
+// ---- drag the legend (the type / style descriptions) in the preview; dropping it rewrites "legend x y"
+let lgDrag = null;   // { svg, g, start, lp, to } while dragging
+function legendDragPos(e) {
+  const p = svgPoint(lgDrag.svg, e), g = current.L.grid;
+  // snap to 0.1 slot / row; hold Alt to move freely (0.01)
+  const step = e.altKey ? 100 : 10, snap = v => Math.round(v * step) / step;
+  return { x: snap(lgDrag.lp.x + (p.x - lgDrag.start.x) / g.slotW), y: snap(lgDrag.lp.y + (p.y - lgDrag.start.y) / g.rowH) };
+}
+// put "legend x y" into the source as one undoable edit: replace the last legend line, else add one after the last type / style line
+function setLegendInSource(x, y) {
+  const lines = src.value.split("\n"), text = `legend ${x} ${y}`;
+  let at = -1, def = -1;
+  lines.forEach((ln, i) => {
+    const code = stripComment(ln);
+    if (/^\s*legend\b/i.test(code)) at = i;
+    else if (/^\s*(type|style)\b/i.test(code)) def = i;
+  });
+  const start = i => lines.slice(0, i).reduce((n, l) => n + l.length + 1, 0);
+  if (at >= 0) {
+    const ln = lines[at], code = stripComment(ln), m = code.match(/^(\s*)legend\b.*?(\s*)$/i);
+    const s = start(at) + m[1].length;
+    acReplace(s, s + code.length - m[1].length - m[2].length, text);
+  } else {
+    const s = start(def + 1);
+    if (def + 1 < lines.length) acReplace(s, s, text + "\n");
+    else acReplace(src.value.length, src.value.length, "\n" + text);
+  }
+}
+preview.addEventListener("pointerdown", e => {
+  const svg = preview.querySelector("svg"); if (!svg || !current || e.button !== 0) return;
+  const p = svgPoint(svg, e), lb = current.L.legendBox;
+  if (!onLegend(p, lb)) return;
+  e.preventDefault();
+  preview.setPointerCapture(e.pointerId);
+  lgDrag = { svg, g: svg.querySelector("g.legend"), start: p, lp: lb.lp, to: null };
+  svg.style.overflow = "visible";   // the legend may be dragged outside the current picture
+  preview.style.cursor = "grabbing";
 });
+preview.addEventListener("pointermove", e => {
+  const svg = preview.querySelector("svg"); if (!svg || !current) return;
+  if (lgDrag) {
+    const to = legendDragPos(e), g = current.L.grid;
+    lgDrag.to = to;
+    lgDrag.g?.setAttribute("transform", `translate(${f((to.x - lgDrag.lp.x) * g.slotW)},${f((to.y - lgDrag.lp.y) * g.rowH)})`);
+    $("coord").textContent = `凡例 → legend ${fmtPos(to.x)} ${fmtPos(to.y)}（Alt で細かく）`;
+    return;
+  }
+  const p = svgPoint(svg, e), g = current.L.grid, over = onLegend(p, current.L.legendBox);
+  preview.style.cursor = over ? "grab" : "";
+  $("coord").textContent = `x=${((p.x - g.ox) / g.slotW).toFixed(2)}, y=${(p.y / g.rowH).toFixed(2)}` + (over ? "　ドラッグで凡例を移動" : "");
+});
+function legendDragEnd(apply) {
+  if (!lgDrag) return;
+  const { to, lp, svg } = lgDrag;
+  lgDrag = null;
+  preview.style.cursor = "";
+  $("coord").textContent = "x=–, y=–";
+  svg.style.overflow = "";
+  if (apply && to && (to.x !== lp.x || to.y !== lp.y)) { setLegendInSource(fmtPos(to.x), fmtPos(to.y)); render(); }
+  else render();
+}
+preview.addEventListener("pointerup", () => legendDragEnd(true));
+preview.addEventListener("pointercancel", () => legendDragEnd(false));
+preview.addEventListener("lostpointercapture", () => legendDragEnd(false));
+document.addEventListener("keydown", e => { if (e.key === "Escape" && lgDrag) legendDragEnd(false); });
 
 function download(blob, name) {
   const a = document.createElement("a");
@@ -1862,7 +2036,7 @@ const TOUR = [
   { sel: "#src", title: "入力欄", text: "ここに命令列や注釈をテキストで書きます。書き換えると右の図がすぐ描き直されます。<br>内容はブラウザに自動保存され、開き直すと戻ります。書き方は下の「記法リファレンス」を見てください。<br>入力中は候補（コマンド名・種類・スタイル・ステージ名・色など）が出ます。<b>Tab / Enter</b> で決定、<b>Ctrl+Space</b> でいつでも表示できます。" },
   { sel: "#errors", fallback: "#src", title: "エラー表示", text: "書き方に間違いがあると、入力欄の下に赤い欄が出て、何行目の何が問題かを表示します。間違えた部分は既定の見た目で描かれ、ほかの部分はそのまま表示されます。" },
   { sel: "details > summary", title: "記法リファレンス", text: "クリックすると、命令行・色・注釈・<code>set</code> のキーなど、入力欄の書き方の一覧が開きます。" },
-  { sel: "#stage", title: "プレビュー", text: "入力欄の内容から描いた図です。書き出すとこの見た目のままファイルになります。" },
+  { sel: "#stage", title: "プレビュー", text: "入力欄の内容から描いた図です。書き出すとこの見た目のままファイルになります。<br>入力欄で編集しているあいだは、カーソルのある行が描いている部分を<b>緑の枠</b>（命令行のステージの上なら、そのステージを<b>オレンジの枠</b>）で囲みます。枠は書き出しには入りません。<br>凡例（<code>type</code> / <code>style</code> の説明）はマウスでドラッグして動かせます。離すと入力欄の <code>legend x y</code> 行が書き換わります（無ければ追加。<b>Ctrl+Z</b> で戻せます）。" },
   { sel: "#coord", title: "座標", text: "プレビューの上でマウスを動かすと、その位置の座標（x = スロット、y = 行）が出ます。<code>text</code> や <code>arrow</code> の位置を決めるときに使います。" },
   { sel: "#info", title: "図の情報・お知らせ", text: "行数と図の大きさ（px）を表示します。保存やコピーをしたときは、ここに数秒お知らせが出ます。" },
   { sel: "#helpBtn", title: "使い方", text: "この説明をもう一度見たいときは、このボタンを押してください。<br>操作：<b>→ / Enter</b> 次へ、<b>←</b> 戻る、<b>Esc</b> 閉じる" },
