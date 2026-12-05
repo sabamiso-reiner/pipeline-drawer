@@ -11,6 +11,7 @@
   body { background: var(--bg); color: var(--text); font: 14px/1.5 "Segoe UI", "メイリオ", Meiryo, sans-serif; display: flex; flex-direction: column; }
   header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); }
   header h1 { font-size: 16px; margin: 0 12px 0 0; }
+  #srcFile { color: var(--muted); font-size: 12.5px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   header .sep { width: 1px; height: 22px; background: var(--border); margin: 0 4px; }
   button, select { font: inherit; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--text); cursor: pointer; }
   button:hover, select:hover { border-color: var(--accent); }
@@ -122,6 +123,7 @@
   </select>
   <button id="open" title="保存しておいた .txt を左の入力欄に読み込みます（今の内容は置き換わります）">入力テキストを開く</button>
   <button id="save" title="左の入力欄の内容を .txt で保存します。後で開くと続きから編集できます">入力テキストを保存</button>
+  <span id="srcFile"></span>
   <span class="sep"></span>
   <label>拡大 <select id="zoom"><option value="fit" selected>全体</option><option>0.5</option><option>0.75</option><option>1</option><option>1.5</option><option>2</option></select></label>
   <span class="sep"></span>
@@ -856,7 +858,21 @@ function markSaved(text = src.value) {
   try { localStorage.setItem(LS_SAVED, text); } catch (e) { /* storage unavailable */ }
   updateDirty();
 }
-function updateDirty() { document.title = (isDirty() ? "● " : "") + "Pipeline Drawer"; }
+// name of the .txt the input was opened from / saved to: the save dialog suggests it, and it is kept across reloads
+// together with the input itself (so a reopened page still saves to the same name)
+const LS_NAME = "pipeline-drawer-name";
+let srcName = "pipeline.txt";
+function setSrcName(name) {
+  srcName = name;
+  try { localStorage.setItem(LS_NAME, name); } catch (e) { /* storage unavailable */ }
+  updateDirty();
+}
+function updateDirty() {
+  document.title = (isDirty() ? "● " : "") + srcName + " - Pipeline Drawer";
+  const el = $("srcFile");
+  el.textContent = srcName + (isDirty() ? "（未保存）" : "");
+  el.title = `入力テキストのファイル名。「入力テキストを保存」でこの名前が最初に入ります`;
+}
 window.addEventListener("beforeunload", e => { if (isDirty()) { e.preventDefault(); e.returnValue = ""; } });
 
 // ---- line numbers beside the input (the textarea does not wrap lines, so one number per line)
@@ -2182,7 +2198,7 @@ $("preset").addEventListener("change", e => {
   const text = v.startsWith("u:") ? loadUserTpl()[v.slice(2)] : PRESETS[v];
   if (text === undefined) return;
   if (isDirty() && !confirm("保存していない変更があります。破棄してテンプレートを読み込みますか？")) return;
-  src.value = text; markSaved(); render();
+  src.value = text; setSrcName("pipeline.txt"); markSaved(); render();   // a template is not the opened file: do not suggest saving over it
 });
 refreshTplMenu();
 
@@ -2415,7 +2431,6 @@ $("cpPng").onclick = async () => {
 $("exPptx").onclick = () => exportFile("pptx", () => toPPTX(current.L, current.D.set));
 // source save/open: file pickers (Chrome / Edge) so the user picks name and folder; otherwise ask for a name and download.
 // The shared picker id makes the browser reopen the folder used last time (e.g. my-inputs/).
-let srcName = "pipeline.txt";
 const PICKER = { types: [{ description: "Pipeline Drawer の入力テキスト", accept: { "text/plain": [".txt"] } }] };
 $("save").onclick = async () => {
   const text = src.value, blob = new Blob([text], { type: "text/plain" });
@@ -2423,17 +2438,17 @@ $("save").onclick = async () => {
     try {
       const h = await showSaveFilePicker({ ...PICKER, ...pickerPlace("inputs"), suggestedName: srcName });
       const w = await h.createWritable(); await w.write(blob); await w.close();
-      srcName = h.name; lastHandle.inputs = h; markSaved(text); flash(`${h.name} に保存しました`);
+      setSrcName(h.name); lastHandle.inputs = h; markSaved(text); flash(`${h.name} に保存しました`);
     } catch (e) { if (e.name !== "AbortError") alert("保存できませんでした: " + e.message); }
     return;
   }
   const name = prompt("保存するファイル名（保存先はブラウザのダウンロード設定に従います）", srcName);
   if (!name || !name.trim()) return;
-  srcName = /\.txt$/i.test(name.trim()) ? name.trim() : name.trim() + ".txt";
+  setSrcName(/\.txt$/i.test(name.trim()) ? name.trim() : name.trim() + ".txt");
   download(blob, srcName);
   markSaved(text);
 };
-async function loadInputFile(fl) { src.value = await fl.text(); srcName = fl.name; markSaved(); render(); }
+async function loadInputFile(fl) { src.value = await fl.text(); setSrcName(fl.name); markSaved(); render(); }
 $("open").onclick = async () => {
   if (isDirty() && !confirm("保存していない変更があります。破棄して別のファイルを開きますか？")) return;
   if (window.showOpenFilePicker) {
@@ -2451,6 +2466,7 @@ let saved = null;
 try { saved = localStorage.getItem(LS_KEY); } catch (e) { /* ignore */ }
 const hashPreset = location.hash.slice(1);
 src.value = PRESETS[hashPreset] || saved || PRESETS.five;
+if (!PRESETS[hashPreset] && saved) try { srcName = localStorage.getItem(LS_NAME) || srcName; } catch (e) { /* ignore */ }
 try { savedText = localStorage.getItem(LS_SAVED); } catch (e) { /* ignore */ }
 if (PRESETS[hashPreset] || savedText === null) markSaved(); // first visit or sample link: nothing unsaved yet
 render();
