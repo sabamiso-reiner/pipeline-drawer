@@ -126,6 +126,7 @@
   <span id="srcFile"></span>
   <span class="sep"></span>
   <label>拡大 <select id="zoom"><option value="fit" selected>全体</option><option>0.5</option><option>0.75</option><option>1</option><option>1.5</option><option>2</option></select></label>
+  <label title="プレビューに座標軸（x = スロット、y = 行）と原点 0 を描きます。書き出す図には入りません"><input type="checkbox" id="axesOn" checked> 座標軸</label>
   <span class="sep"></span>
   <label class="size" title="ステージ1つの横幅（set slotW）">幅 <input type="range" id="slotWR" min="30" max="300" step="1"><input type="number" id="slotWN" min="10" max="1000" step="1"></label>
   <label class="size" title="1行の高さ（set rowH）">高さ <input type="range" id="rowHR" min="10" max="150" step="0.5"><input type="number" id="rowHN" min="5" max="500" step="0.5"></label>
@@ -913,6 +914,67 @@ function updateGutter() {
 src.addEventListener("input", updateGutter);
 src.addEventListener("scroll", () => { gutter.scrollTop = src.scrollTop; });
 
+// ---- coordinate axes in the preview (on screen only, never exported): x counts slots from the first stage column,
+// y counts rows from the top of the first instruction row: the same numbers text / arrow / legend / vline take
+const LS_AXES = "pipeline-drawer-axes";
+const RULER = { top: 22, left: 30 };                                 // ruler bands outside the picture, in screen px
+function drawAxes(svg, L, z) {
+  if (!$("axesOn").checked) return;
+  const NS = "http://www.w3.org/2000/svg", { B, grid: g } = L, tw = RULER.left / z, th = RULER.top / z;
+  const el = (tag, at, txt) => {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(at)) e.setAttribute(k, typeof v === "number" ? f(v) : v);
+    if (txt !== undefined) e.textContent = txt;
+    return e;
+  };
+  // grow the view by the ruler bands at the top and the left (on screen only: exports draw from L, not from this SVG)
+  svg.setAttribute("viewBox", `${f(B.x - tw)} ${f(B.y - th)} ${f(B.w + tw)} ${f(B.h + th)}`);
+  svg.setAttribute("width", f(B.w * z + RULER.left)); svg.setAttribute("height", f(B.h * z + RULER.top));
+  const X = v => g.ox + v * g.slotW, Y = v => v * g.rowH, px = 1 / z;
+  const steps = (unit, min) => {                                     // labelled step, and the finer step for small ticks
+    const major = [1, 2, 5, 10, 20, 50, 100].find(s => s * unit * z >= min) || 200;
+    const minor = major === 1 ? (0.5 * unit * z >= 7 ? 0.5 : 1) : major === 2 ? 1 : major / 5;
+    return { major, minor };
+  };
+  const range = (lo, hi, s) => { const out = []; for (let i = Math.ceil(lo / s - 1e-9); i * s <= hi + 1e-9; i++) out.push(Math.round(i * s * 100) / 100); return out; };
+  const isMajor = (v, m) => Math.abs(v / m - Math.round(v / m)) < 1e-6;
+  const sx = steps(g.slotW, 30), sy = steps(g.rowH, 18);
+  const xs = range((B.x - g.ox) / g.slotW, (B.x + B.w - g.ox) / g.slotW, sx.minor);
+  const ys = range(B.y / g.rowH, (B.y + B.h) / g.rowH, sy.minor);
+  const INK = "#555", RED = "#d6336c";
+  const grp = el("g", { id: "axes", "pointer-events": "none", "font-family": "sans-serif", "font-size": 11 * px });
+  const nss = { "vector-effect": "non-scaling-stroke", "stroke-width": 1 };
+  // faint grid inside the picture at the labelled values, and the two lines through 0
+  for (const v of xs) if (v && isMajor(v, sx.major)) grp.append(el("line", { x1: X(v), y1: B.y, x2: X(v), y2: B.y + B.h, stroke: "rgba(0,0,0,.07)", ...nss }));
+  for (const v of ys) if (v && isMajor(v, sy.major)) grp.append(el("line", { x1: B.x, y1: Y(v), x2: B.x + B.w, y2: Y(v), stroke: "rgba(0,0,0,.07)", ...nss }));
+  grp.append(el("line", { x1: B.x, y1: Y(0), x2: B.x + B.w, y2: Y(0), stroke: "rgba(214,51,108,.45)", ...nss }));
+  grp.append(el("line", { x1: X(0), y1: B.y, x2: X(0), y2: B.y + B.h, stroke: "rgba(214,51,108,.45)", ...nss }));
+  // ruler bands
+  grp.append(el("rect", { x: B.x - tw, y: B.y - th, width: B.w + tw, height: th, fill: "#f1f3f5" }));
+  grp.append(el("rect", { x: B.x - tw, y: B.y, width: tw, height: B.h, fill: "#f1f3f5" }));
+  grp.append(el("path", { d: `M${f(B.x)},${f(B.y + B.h)} V${f(B.y)} H${f(B.x + B.w)}`, fill: "none", stroke: "#adb5bd", ...nss }));
+  const text = (x, y, t, anchor, color, bold) => grp.append(el("text", { x, y, fill: color, "text-anchor": anchor, "dominant-baseline": "central",
+    "font-weight": bold ? "bold" : "normal" }, t));
+  for (const v of xs) {
+    const big = isMajor(v, sx.major), c = v ? INK : RED, x = X(v);
+    grp.append(el("line", { x1: x, y1: B.y - (big ? 6 : 3) * px, x2: x, y2: B.y, stroke: c, ...nss }));
+    if (big && x - B.x >= 8 * px && B.x + B.w - x >= 8 * px) text(x, B.y - 13 * px, String(v), "middle", c, !v);
+  }
+  for (const v of ys) {
+    const big = isMajor(v, sy.major), c = v ? INK : RED, y = Y(v);
+    grp.append(el("line", { x1: B.x - (big ? 6 : 3) * px, y1: y, x2: B.x, y2: y, stroke: c, ...nss }));
+    if (big && y - B.y >= 6 * px && B.y + B.h - y >= 6 * px) text(B.x - 9 * px, y, String(v), "end", c, !v);
+  }
+  // the corner says which ruler is which
+  grp.append(el("text", { x: B.x - tw / 2, y: B.y - th / 2, fill: "#868e96", "font-size": 9 * px, "text-anchor": "middle", "dominant-baseline": "central" }, "y＼x"));
+  svg.append(grp);
+}
+$("axesOn").checked = localStorage.getItem(LS_AXES) !== "off";
+$("axesOn").addEventListener("change", () => {
+  try { localStorage.setItem(LS_AXES, $("axesOn").checked ? "on" : "off"); } catch (e) { /* storage unavailable */ }
+  render();
+});
+
 function render() {
   updateGutter();
   const D = parse(src.value);
@@ -921,8 +983,10 @@ function render() {
   preview.innerHTML = toSVG(L);
   const svg = preview.querySelector("svg");
   const zv = $("zoom").value, st = $("stage");
-  const z = zv === "fit" ? Math.min((st.clientWidth - 44) / L.B.w, (st.clientHeight - 44) / L.B.h, 2) : Number(zv);
+  const ax = $("axesOn").checked;                                // leave room for the rulers drawAxes adds
+  const z = zv === "fit" ? Math.min((st.clientWidth - 44 - (ax ? RULER.left : 0)) / L.B.w, (st.clientHeight - 44 - (ax ? RULER.top : 0)) / L.B.h, 2) : Number(zv);
   svg.setAttribute("width", f(L.B.w * z)); svg.setAttribute("height", f(L.B.h * z));
+  drawAxes(svg, L, z);
   syncSizeControls(D.set);
   errors.textContent = D.errors.join("\n");
   errors.style.whiteSpace = "pre-wrap";
@@ -2315,6 +2379,7 @@ function labelDragDraw(w) {
   preview.innerHTML = toSVG(L);
   const svg = preview.querySelector("svg");
   svg.setAttribute("width", f(L.B.w * lwDrag.z)); svg.setAttribute("height", f(L.B.h * lwDrag.z));
+  drawAxes(svg, L, lwDrag.z);
 }
 function labelDragEnd(apply) {
   if (!lwDrag) return;
