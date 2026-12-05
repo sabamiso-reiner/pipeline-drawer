@@ -167,8 +167,9 @@
           <tr><td><code>vline 3 top="t1" bottom="検証終了" color=#c00000 size=20</code></td><td>破線の上・下に文字（<code>\n</code> で改行。color は線と文字の色）</td></tr>
           <tr><td><code>text x y "文字\n2行目" color=#f00 size=24 align=left|center|right border=#2e75b6 bold</code></td><td>注釈テキスト（y は縦中心）。<code>size</code> でその text の文字の大きさ、<code>set textSize=</code> ですべての text の大きさ</td></tr>
           <tr><td><code>arrow x,y -> x,y -> x,y color=#4472c4 heads=end|start|both|none</code></td><td>折れ線矢印</td></tr>
-          <tr><td><code>brace y1 y2 x "ラベル" color=#0070c0</code></td><td>右側の括弧＋ラベル</td></tr>
-          <tr><td><code>legend x y</code> / <code>legend off</code></td><td>凡例の位置（左上）。プレビューの凡例をドラッグしても動かせます</td></tr>
+          <tr><td><code>brace y1 y2 x "ラベル" color=#0070c0 width=3</code></td><td>右側の括弧＋ラベル（<code>width=</code> は線の太さ、既定 2）</td></tr>
+          <tr><td><code>range 1 5 "計{n}命令" skip=wrong</code></td><td>命令番号 1〜5 の行の左に括弧＋命令数（ラベルは自由に書け、<code>{n}</code> が命令数になる。<code>#2</code> なら 2 行目。<code>shape=curly|bar</code>）</td></tr>
+          <tr><td><code>legend x y scale=1.5</code> / <code>legend off</code></td><td>凡例の位置（左上）と大きさ（倍率）。プレビューの凡例をドラッグで移動、右下の角のドラッグで拡大・縮小もできます</td></tr>
           <tr><td><code>caption "図の説明"</code></td><td>図の下のキャプション</td></tr>
           <tr><td><code>//</code> または行頭 <code>#</code></td><td>コメント</td></tr>
         </table>
@@ -309,9 +310,30 @@ function stripComment(line) {
   return line;
 }
 
-const SRC_LISTS = ["vlines", "texts", "arrows", "braces", "captions"];
+const SRC_LISTS = ["vlines", "texts", "arrows", "braces", "ranges", "captions"];
+const RANGE_SHAPES = ["bracket", "curly", "bar"];
+// the number a row label starts with ("3 add r1, r2" -> 3), or null
+const labelNum = label => { const m = (label || "").match(/^(\d+)(?=\s|$)/); return m ? Number(m[1]) : null; };
+// range endpoints -> row indices (r.i0..r.i1) and the instruction count r.n; problems go to the error panel
+function resolveRanges(D) {
+  const byNum = new Map();
+  D.rows.forEach((r, k) => { const n = labelNum(r.label); if (n !== null && !byNum.has(n)) byNum.set(n, k); });
+  D.ranges = D.ranges.filter(r => {
+    const find = e => e.row ? (e.n >= 1 && e.n <= D.rows.length ? e.n - 1 : null) : byNum.has(e.n) ? byNum.get(e.n) : null;
+    const a = find(r.a), b = find(r.b), miss = [[r.a, a], [r.b, b]].filter(([, k]) => k === null).map(([e]) => e);
+    if (miss.length) {
+      D.errors.push(`${r.ln}行目: range: ` + miss.map(e => e.row ? `${e.n} 行目の命令がありません（命令は ${D.rows.length} 行）` : `番号 ${e.n} の命令がありません`).join("、"));
+      return false;
+    }
+    for (const t of r.skip) if (!D.types[t]) D.errors.push(`${r.ln}行目: range: skip の種類 "${t}" が定義されていません`);
+    [r.i0, r.i1] = a <= b ? [a, b] : [b, a];
+    r.n = D.rows.slice(r.i0, r.i1 + 1).filter(row => !r.skip.includes(row.type)).length;
+    return true;
+  });
+}
+
 function parse(src) {
-  const D = { set: { ...DEFAULTS }, types: {}, styles: {}, legendOrder: [], rows: [], vlines: [], texts: [], arrows: [], braces: [], legend: null, legendOff: false, captions: [], errors: [],
+  const D = { set: { ...DEFAULTS }, types: {}, styles: {}, legendOrder: [], rows: [], vlines: [], texts: [], arrows: [], braces: [], ranges: [], legend: null, legendOff: false, captions: [], errors: [],
     defLns: {}, legendLn: null };   // source lines of type / style definitions ("type:name") and of the legend line
   const defStyle = (name, o, builtin) => {
     D.styles[name] = { fill: "#d9d9d9", text: "#000000", stroke: null, ...(D.styles[name] || {}), ...o };
@@ -333,7 +355,7 @@ function parse(src) {
     if (!line) return;
     try {
       // off: where the trimmed line starts in the raw line (stage columns are reported in raw-line columns)
-      if (line.includes("|") && !/^(text|caption|brace)\b/.test(line)) { pendingRows.push({ line, ln: i + 1, off: raw.length - raw.trimStart().length }); return; }
+      if (line.includes("|") && !/^(text|caption|brace|range)\b/.test(line)) { pendingRows.push({ line, ln: i + 1, off: raw.length - raw.trimStart().length }); return; }
       const { pos, kv } = tokenize(line);
       const cmd = pos.shift().str.toLowerCase();
       // remember the source line of everything this line adds, so the preview can show what the caret's line draws
@@ -382,7 +404,24 @@ function parse(src) {
         case "brace": {
           if (pos.length < 3) throw new Error('brace y1 y2 x "ラベル" の形式です');
           D.braces.push({ y1: num(pos[0].str, "y1"), y2: num(pos[1].str, "y2"), x: num(pos[2].str, "x"), label: pos[3] ? pos[3].str : "",
-            color: kv.color || "#0070c0", size: kv.size ? num(kv.size, "size") : null });
+            color: kv.color || "#0070c0", size: kv.size ? num(kv.size, "size") : null,
+            width: kv.width !== undefined ? Math.max(0.25, num(kv.width, "width")) : 2 });
+          break;
+        }
+        case "range": {
+          // endpoints: "5" = the row whose label starts with 5, "#5" = the 5th instruction row (resolved after the rows are parsed)
+          if (pos.length < 2 || pos[0].quoted || pos[1].quoted) throw new Error('range 開始 終了 "ラベル" の形式です（例：range 1 5）');
+          const ep = (t, what) => {
+            const m = t.match(/^(#?)(\d+)$/);
+            if (!m) throw new Error(`range: ${what} "${t}" は命令番号（5）か行番号（#5）で書いてください`);
+            return { row: m[1] === "#", n: Number(m[2]), str: t };
+          };
+          const shape = kv.shape || "bracket";
+          if (!RANGE_SHAPES.includes(shape)) throw new Error(`range: shape は ${RANGE_SHAPES.join(" / ")} のどれかです`);
+          D.ranges.push({ a: ep(pos[0].str, "開始"), b: ep(pos[1].str, "終了"), label: pos[2] && pos[2].quoted ? pos[2].str : "",
+            color: kv.color || "#000000", size: kv.size ? num(kv.size, "size") : null, shape,
+            width: kv.width !== undefined ? Math.max(0.25, num(kv.width, "width")) : 2,
+            skip: kv.skip ? kv.skip.split(",").map(s => s.trim()).filter(Boolean) : [] });
           break;
         }
         case "legend":
@@ -407,6 +446,7 @@ function parse(src) {
     r.ln = ln;
     D.rows.push(r);
   }
+  resolveRanges(D);
   return D;
 }
 
@@ -624,6 +664,43 @@ function layout(D) {
       lines.forEach((l, i) => txt(x + 10, cy + (i - (lines.length - 1) / 2) * lh, l, { size, color: c }));
     }
     tag(from, b.ln);
+  }
+
+  // ranges: a bracket left of the label column with the instruction count beside it.
+  // Shorter ranges sit next to the labels; a range that overlaps one already placed (bracket or label) moves one column out.
+  if (D.ranges.length) {
+    const bw = Math.max(6, S.slotW * 0.08), inset = Math.min(3, S.rowH * 0.1);
+    const items = D.ranges.map(r => {
+      const size = r.size || S.fontSize, lines = r.label ? r.label.replace(/\{n\}/g, r.n).split("\n") : [], lh = size * 1.2;
+      const y1 = Y(r.i0) + inset, y2 = Y(r.i1 + 1) - inset, cy = (y1 + y2) / 2, th = lines.length * lh;
+      // curly: radius of its four quarter arcs = how far its point reaches left of the vertical strokes
+      const q = r.shape === "curly" ? Math.min(bw, (y2 - y1) / 4) : 0;
+      return { r, size, lines, lh, y1, y2, cy, q, top: Math.min(y1, cy - th / 2), bot: Math.max(y2, cy + th / 2),
+        tw: Math.max(0, ...lines.map(l => measure(l, size, S.font, false))) };
+    });
+    const cols = [];
+    for (const it of [...items].sort((p, q) => (p.r.i1 - p.r.i0) - (q.r.i1 - q.r.i0) || p.r.i0 - q.r.i0)) {
+      let c = 0;
+      while (cols[c] && cols[c].some(o => o.top < it.bot + 2 && it.top < o.bot + 2)) c++;
+      (cols[c] ||= []).push(it);
+    }
+    const arc = (cx, cy, rad, a0, a1) => Array.from({ length: 5 }, (_, j) => { const a = a0 + (a1 - a0) * j / 4; return [cx + rad * Math.cos(a), cy + rad * Math.sin(a)]; });
+    let right = -6;                                                  // right edge of the current column (the label column starts at x = 0)
+    for (const col of cols) {
+      const x = right - bw;                                          // vertical stroke; the arms reach right to `right`
+      for (const it of col) {
+        const from = P.length, c = normColor(it.r.color), { y1, y2, cy, q } = it;
+        let pts;
+        if (it.r.shape === "bar") pts = [[x, y1], [x, y2]];
+        else if (it.r.shape === "bracket") pts = [[x + bw, y1], [x, y1], [x, y2], [x + bw, y2]];
+        else pts = [...arc(x + q, y1 + q, q, -Math.PI / 2, -Math.PI), ...arc(x - q, cy - q, q, 0, Math.PI / 2),   // "{": ends on the right,
+          ...arc(x - q, cy + q, q, -Math.PI / 2, 0), ...arc(x + q, y2 - q, q, Math.PI, Math.PI / 2)];              // point on the left
+        P.push({ k: "line", pts, stroke: c, sw: it.r.width, heads: "none" });
+        it.lines.forEach((l, i) => txt(x - q - 6, cy + (i - (it.lines.length - 1) / 2) * it.lh, l, { size: it.size, color: c, anchor: "end" }));
+        tag(from, it.r.ln);
+      }
+      right = x - Math.max(...col.map(it => it.q + 6 + it.tw)) - 10;
+    }
   }
 
   // captions
@@ -912,8 +989,9 @@ const AC_CMDS = [
   { label: "vline",   insert: "vline ${x}", desc: "縦の破線", sig: 'vline x … top="文字" bottom="文字" color=#色 size=数' },
   { label: "text",    insert: 'text ${x} ${y} "${文字}"', desc: "注釈テキスト", sig: 'text x y "文字" color=#色 size=数 align=left|center|right border=#色 fill=#色 bold' },
   { label: "arrow",   insert: "arrow ${x1},${y1} -> ${x2},${y2}", desc: "折れ線矢印", sig: "arrow x,y -> x,y … color=#色 width=数 heads=end|start|both|none dash" },
-  { label: "brace",   insert: 'brace ${y1} ${y2} ${x} "${ラベル}"', desc: "右側の括弧＋ラベル", sig: 'brace y1 y2 x "ラベル" color=#色 size=数' },
-  { label: "legend",  insert: "legend ${x} ${y}", desc: "凡例の位置（左上）", sig: "legend x y ／ legend off" },
+  { label: "brace",   insert: 'brace ${y1} ${y2} ${x} "${ラベル}"', desc: "右側の括弧＋ラベル", sig: 'brace y1 y2 x "ラベル" color=#色 width=数 size=数' },
+  { label: "range",   insert: 'range ${開始} ${終了} "${{n}命令}"', desc: "左側の範囲の括弧＋命令数", sig: 'range 開始 終了 "ラベル（{n}=命令数）" color=#色 width=数 size=数 shape=bracket|curly|bar skip=種類（開始・終了：5=命令番号、#5=行番号）' },
+  { label: "legend",  insert: "legend ${x} ${y}", desc: "凡例の位置（左上）", sig: "legend x y scale=倍率 ／ legend off" },
   { label: "legend off", insert: "legend off", desc: "凡例を非表示" },
   { label: "caption", insert: 'caption "${図の説明}"', desc: "図の下のキャプション", sig: 'caption "文字" size=数 color=#色' },
   { label: "命令行",  match: "", insert: "${ラベル} | ${normal} | ${IF ID EX MEM WB}", desc: "ラベル | 種類 | ステージ列" },
@@ -932,14 +1010,16 @@ const AC_KEYS = {
   vline:   { top: "線の上の文字", bottom: "線の下の文字", color: "線と文字の色", size: "文字の大きさ" },
   text:    { color: "文字の色", size: "文字の大きさ", align: "揃え", border: "枠線の色", fill: "背景の色" },
   arrow:   { color: "線の色", width: "線の太さ", heads: "矢じりの位置" },
-  brace:   { color: "色", size: "文字の大きさ" },
+  brace:   { color: "色", width: "括弧の線の太さ（既定 2）", size: "文字の大きさ" },
+  range:   { color: "線と文字の色", width: "括弧の線の太さ（既定 2）", size: "文字の大きさ", shape: "括弧の形", skip: "数えない種類（, 区切り）" },
+  legend:  { scale: "凡例全体の大きさ（倍率。1 が元の大きさ）" },
   caption: { size: "文字の大きさ", color: "文字の色" },
 };
 const AC_FLAGS = { text: { bold: "太字" }, arrow: { dash: "破線" } };
 const AC_QUOTED = new Set(["legend", "top", "bottom"]);
 const AC_ENUM = {
   align: ["left", "center", "right"], heads: ["end", "start", "both", "none"], axis: ["cycle", "none"], labels: ["on", "off"],
-  pptx: ["4:3", "16:9"], font: ["メイリオ", "游ゴシック", "BIZ UDPゴシック", "MS ゴシック", "Arial"],
+  pptx: ["4:3", "16:9"], shape: RANGE_SHAPES, font: ["メイリオ", "游ゴシック", "BIZ UDPゴシック", "MS ゴシック", "Arial"],
   stageFont: ["Times New Roman", "Century", "Arial", "メイリオ"],
 };
 const AC_COLOR_KEYS = new Set(["fill", "text", "stroke", "color", "border", "rowBorder"]);
@@ -959,7 +1039,7 @@ function acCollect(text) {
     for (const m of line.matchAll(/#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z])/g)) {
       const c = m[0].toLowerCase(); colors.set(c, (colors.get(c) || 0) + 1);
     }
-    if (!line.includes("|") || /^(text|caption|brace)\b/.test(line)) continue;
+    if (!line.includes("|") || /^(text|caption|brace|range)\b/.test(line)) continue;
     const parts = line.split("|");
     for (const tok of parts[parts.length - 1].split(/\s+/)) {
       const m = tok.match(/^([^{}*@\s]+)/);
@@ -989,7 +1069,7 @@ function acNextRow(v, ls) {
     prev = stripComment(raw).trim();
     break;
   }
-  if (!prev || !prev.includes("|") || /^(text|caption|brace)\b/.test(prev)) return null;
+  if (!prev || !prev.includes("|") || /^(text|caption|brace|range)\b/.test(prev)) return null;
   const parts = prev.split("|").map(s => s.trim());
   if (parts.length !== 2 && parts.length !== 3) return null;
   const toks = parts[parts.length - 1].split(/\s+/).filter(Boolean);
@@ -1028,7 +1108,7 @@ function acContext() {
     ({ label: n, insert: n + suffix, kind: "種類", swatch: C.D.types[n].fill, desc: C.D.types[n].legend || "" }));
 
   // ---- instruction row: ラベル | 種類 | ステージ列
-  if (line.includes("|") && !/^\s*(text|caption|brace)\b/.test(line)) {
+  if (line.includes("|") && !/^\s*(text|caption|brace|range)\b/.test(line)) {
     const seg = (before.match(/\|/g) || []).length, nSeg = (line.match(/\|/g) || []).length + 1;
     if (seg === 0) return null;                                      // free-form label
     if (nSeg === 3 && seg === 1) return ctx(typeItems(), true);
@@ -1074,6 +1154,11 @@ function acContext() {
     const names = cmd === "type" ? Object.keys(C.D.types) : C.styleNames;
     const defs = cmd === "type" ? C.D.types : C.D.styles;
     return ctx(names.map(n => ({ label: n, insert: n, kind: "名前", swatch: defs[n].fill, desc: "定義済み（上書き）" })), false, sig);
+  }
+  if (cmd === "range" && argc <= 1) {                                // start / end: the numbered instruction rows
+    const items = C.D.rows.map((r, k) => ({ n: labelNum(r.label), r, k })).filter(o => o.n !== null)
+      .map(o => ({ label: String(o.n), insert: String(o.n), kind: `${o.k + 1}行目`, desc: o.r.label.replace(/^\d+\s*/, "") }));
+    return items.length ? ctx(items, false, sig) : null;
   }
   if (cmd === "legend" && argc === 0) return ctx([{ label: "off", insert: "off", kind: "指定", desc: "凡例を非表示" }], false, sig);
   const keys = cmd === "set" ? Object.keys(DEFAULTS) : Object.keys(AC_KEYS[cmd] || {});
@@ -1193,7 +1278,7 @@ function acInsert(from, to, text, isSnip) {
   const stops = [];
   if (isSnip) {
     out = ""; let last = 0;
-    for (const m of text.matchAll(/\$\{([^}]*)\}/g)) {
+    for (const m of text.matchAll(/\$\{((?:[^{}]|\{[^{}]*\})*)\}/g)) {   // a field may hold {…} once: "${{n}命令}"
       out += text.slice(last, m.index);
       stops.push([out.length, out.length + m[1].length]);
       out += m[1]; last = m.index + m[0].length;
@@ -1297,7 +1382,7 @@ function qfRows(text) {
   const rows = [];
   text.split("\n").forEach((raw, i) => {
     const code = stripComment(raw).trim();
-    if (code.includes("|") && !/^(text|caption|brace)\b/.test(code)) rows.push({ i, code });
+    if (code.includes("|") && !/^(text|caption|brace|range)\b/.test(code)) rows.push({ i, code });
   });
   return rows;
 }
@@ -1371,7 +1456,7 @@ function qfDupIssue(text, rows) {
     msg: `命令番号が重複しています：${where}（💡 Ctrl+. で振り直せます）`,
     title: `番号を振り直す（${vals.length > 1 ? `${Math.min(...vals)}〜${Math.max(...vals)}` : vals[0]}）`,
     why: `命令番号が重複しています：${where}。番号の付いた行を上から ${start}, ${start + 1}, ${start + 2} … と振り直します。`,
-    fix: L => qfRenumber(L, { nums }),
+    fix: L => { qfRangeDup(L, rows, nums); qfRenumber(L, { nums }); },
   };
 }
 
@@ -1399,7 +1484,7 @@ function qfStageNames(text, caret = -1) {
     const lineStart = pos;
     pos += raw.length + 1;
     const code = stripComment(raw), t = code.trim();
-    if (!t.includes("|") || /^(text|caption|brace)\b/.test(t)) return;
+    if (!t.includes("|") || /^(text|caption|brace|range)\b/.test(t)) return;
     const bar = code.lastIndexOf("|"), row = [];
     [...code.slice(bar + 1).matchAll(/\S+/g)].forEach((m, tok) => {   // tok: index of the token in the stage list
       const n = m[0].match(/^([^{}*@\s]+)/);
@@ -1585,6 +1670,49 @@ function qfRenumber(lines, plan) {
     lines[i] = mm[1] + nn + mm[3] + sp + raw.slice(bar);
   }
 }
+// range lines: fn(start, end) -> [new start, new end] (an undefined item keeps that endpoint)
+const QF_RANGE = /^(\s*range\s+)(#?\d+)(\s+)(#?\d+)(?=\s|$)/;
+function qfRangeEdit(lines, fn) {
+  lines.forEach((raw, i) => {
+    const code = stripComment(raw), m = code.match(QF_RANGE);
+    if (!m) return;
+    const out = fn(m[2], m[4]), a = out[0] ?? m[2], b = out[1] ?? m[4];
+    if (a !== m[2] || b !== m[4]) lines[i] = m[1] + a + m[3] + b + code.slice(m[0].length) + raw.slice(code.length);
+  });
+}
+// old row index -> new one after the insertion / deletion; a deleted endpoint moves to the nearest row left inside the range
+function qfMapIdx(sug, j, isStart) {
+  const { ins, p, k } = sug;
+  if (ins) return j < p ? j : j + k;
+  if (j < p) return j;
+  if (j >= p + k) return j - k;
+  return isStart ? p : p - 1;
+}
+// a range endpoint (written in the text before the edit) -> old row index, or null
+function qfRangeOld(sug, e) {
+  if (e.startsWith("#")) return Number(e.slice(1)) - 1;
+  const j = sug.base.findIndex(c => qfInfo(c).num === Number(e));
+  return j < 0 ? null : j;
+}
+// renumbering: "range 1 5" follows the rows it named ("5" became "6" -> "range 1 6")
+function qfRangeNums(lines, sug, plan) {
+  qfRangeEdit(lines, (e1, e2) => {
+    const js = [e1, e2].map(e => qfRangeOld(sug, e)), firstIsStart = js.includes(null) || js[0] <= js[1];
+    return [e1, e2].map((e, t) => {
+      if (e.startsWith("#") || js[t] === null) return;
+      const idx = qfMapIdx(sug, js[t], (t === 0) === firstIsStart), r = sug.rows[idx];
+      if (!r) return;
+      const n = plan.nums.get(r.i) ?? qfInfo(r.code).num;
+      return n === null ? "#" + (idx + 1) : String(n);
+    });
+  });
+}
+// duplicated numbers renumbered: a range names the first row with its number, so it follows that row
+function qfRangeDup(lines, rows, nums) {
+  const map = new Map();
+  for (const r of rows) { const n = qfInfo(r.code).num; if (n !== null && !map.has(n)) map.set(n, nums.get(r.i) ?? n); }
+  qfRangeEdit(lines, (e1, e2) => [e1, e2].map(e => !e.startsWith("#") && map.has(Number(e)) ? String(map.get(Number(e))) : undefined));
+}
 function qfShift(lines, plan) {
   for (const [i, n] of plan.timing.starts) {
     const raw = lines[i], code = stripComment(raw), bar = code.lastIndexOf("|"), seg = code.slice(bar + 1);
@@ -1629,6 +1757,16 @@ function qfNotes(lines, sug, plan, opt) {
         const y1 = edge(m[2], true), y2 = edge(m[4], false);
         if (y1 >= y2) orphan = true;
         else if (opt.y) nc = m[1] + qfFmt(y1) + m[3] + qfFmt(y2) + code.slice(m[0].length);
+      }
+    } else if (QF_RANGE.test(code)) {
+      // "#3" endpoints are row positions and move with the rows; numbered ones are handled by renumbering
+      const m = code.match(QF_RANGE), js = [m[2], m[4]].map(e => qfRangeOld(sug, e));
+      const gone = j => j !== null && !sug.ins && j >= sug.p && j < sug.p + sug.k;
+      if (js.every(gone) || (js.every(j => j !== null) && qfMapIdx(sug, Math.min(...js), true) > qfMapIdx(sug, Math.max(...js), false))) orphan = true;
+      else if (opt.y) {
+        const mv = (e, isStart) => e.startsWith("#") ? "#" + (qfMapIdx(sug, Number(e.slice(1)) - 1, isStart) + 1) : e;
+        const firstIsStart = js.includes(null) || js[0] <= js[1];   // "range 5 1" is allowed too
+        nc = m[1] + mv(m[2], firstIsStart) + m[3] + mv(m[4], !firstIsStart) + code.slice(m[0].length);
       }
     }
     if (orphan) orphans.push(i);
@@ -1703,7 +1841,7 @@ function qfActions(sug) {
     acts.push(make(`番号を振り直す（${range}）`,
       plan.seq ? `番号が ${sug.base.length} 行の連番なので、${ins ? "追加した行も含めて" : "削除後の行を"}上から振り直します。`
         : `後ろの ${n} 命令の番号を ${ins ? "+" : "−"}${k} します。`,
-      [L => qfRenumber(L, plan)]));
+      [L => qfRenumber(L, plan), L => qfRangeNums(L, sug, plan)]));
   }
   // moving the rows sideways takes along what belongs to them: their annotations, later vlines, a legend on the right
   const shiftFns = plan.timing ? [L => qfShift(L, plan), L => qfNotes(L, sug, plan, { x: true }), L => qfVline(L, plan)] : [];
@@ -1720,7 +1858,7 @@ function qfActions(sug) {
     if (changed(lg)) acts.push(lg);
   }
   const yOnly = make(`注釈を行に合わせて${ins ? "下げる" : "上げる"}（${k} 行）`,
-    `後ろの命令の行にある text / arrow / brace を、その行と一緒に${ins ? "下" : "上"}へ動かします。`, [L => qfNotes(L, sug, plan, { y: true })]);
+    `後ろの命令の行にある text / arrow / brace と、行番号（#3）で書いた range を、その行と一緒に${ins ? "下" : "上"}へ動かします。`, [L => qfNotes(L, sug, plan, { y: true })]);
   if (changed(yOnly)) acts.push(yOnly);
   const orphans = qfNotes(L0.slice(), sug, plan, { y: true });
   if (orphans.length) acts.push(make(`削除した行にあった注釈 ${orphans.length} 個をコメントアウト`,
@@ -1729,7 +1867,7 @@ function qfActions(sug) {
   // everything together, in an order where each step still sees the positions it expects.
   // Column alignment is left out on purpose: a short new label ("2 nop") would be padded out to the longest
   // label's column, and rows with Japanese text cannot be lined up exactly with spaces anyway.
-  const allFns = [L => qfRenumber(L, plan)];
+  const allFns = [L => qfRenumber(L, plan), L => qfRangeNums(L, sug, plan)];
   if (plan.timing) allFns.push(L => qfShift(L, plan), L => qfVline(L, plan));
   allFns.push(L => qfNotes(L, sug, plan, { x: true, y: true }));
   if (orphans.length) allFns.push(L => qfComment(L, orphans));
@@ -1737,7 +1875,7 @@ function qfActions(sug) {
   const all = make("", acts.map(a => "・" + a.why).join("\n"), allFns);
   const moved = re => all.lines.some((l, i) => l !== L0[i] && !l.startsWith("// ") && re.test(L0[i]));
   const parts = [plan.nums.size && "番号", plan.timing && plan.timing.short,
-    moved(/^\s*(text|arrow|brace)\b/) && "注釈", moved(/^\s*vline\b/) && "縦線", moved(/^\s*legend\b/) && "凡例",
+    moved(/^\s*(text|arrow|brace|range)\b/) && "注釈", moved(/^\s*vline\b/) && "縦線", moved(/^\s*legend\b/) && "凡例",
     orphans.length && "コメントアウト"].filter(Boolean);
   all.title = `おすすめ：まとめて直す（${parts.join("・")}）`;
   // alignment only on request, listed last before "ignore"
