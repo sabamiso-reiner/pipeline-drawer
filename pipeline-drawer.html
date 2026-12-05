@@ -47,8 +47,8 @@
   main { flex: 1; display: grid; grid-template-columns: minmax(320px, 38%) 1fr; min-height: 0; }
   #left { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
   #editor { flex: 1; display: flex; min-height: 0; background: #fff; }
-  #gutter { flex: none; min-width: 3.2em; overflow: hidden; padding: 10px 8px 10px 6px; font: 13px/1.55 Consolas, "BIZ UDGothic", "MS Gothic", monospace; color: #9aa1ad; background: #f6f7f9; border-right: 1px solid #e4e6ea; text-align: right; white-space: pre; user-select: none; }
-  #src { flex: 1; min-width: 0; resize: none; border: 0; padding: 10px 12px; font: 13px/1.55 Consolas, "BIZ UDGothic", "MS Gothic", monospace; background: #fff; color: var(--text); outline: none; tab-size: 4; white-space: pre; }
+  #gutter { flex: none; min-width: 3.2em; overflow: hidden; padding: 10px 8px 3em 6px; font: 13px/1.55 Consolas, "BIZ UDGothic", "MS Gothic", monospace; color: #9aa1ad; background: #f6f7f9; border-right: 1px solid #e4e6ea; text-align: right; white-space: pre; user-select: none; }
+  #src { flex: 1; min-width: 0; resize: none; border: 0; padding: 10px 12px 3em; font: 13px/1.55 Consolas, "BIZ UDGothic", "MS Gothic", monospace; background: #fff; color: var(--text); outline: none; tab-size: 4; white-space: pre; }
   #errors { color: var(--err); font-size: 12px; padding: 4px 12px; max-height: 90px; overflow: auto; background: #fff5f5; border-top: 1px solid var(--border); }
   #errors:empty { display: none; }
   #hint { flex: none; height: 3.4em; overflow: hidden; padding: 3px 12px; font: 12px/1.45 "Segoe UI", Meiryo, sans-serif; color: var(--muted); background: #f3f8f5; border-top: 1px solid var(--border); }
@@ -1433,6 +1433,15 @@ function acMove(d) {
 }
 
 // replace [from, to) keeping the browser's undo history (execCommand), with a plain fallback
+// after a completion is inserted, scroll the input so the caret's line can be read whole, with some room below it
+// (the bottom edge of the input sits right above the syntax hint and the reference panel)
+function revealCaret() {
+  const cs = getComputedStyle(src), lh = parseFloat(cs.lineHeight) || 20, top = parseFloat(cs.paddingTop) || 0;
+  const line = src.value.slice(0, src.selectionEnd).split("\n").length - 1;
+  const y0 = top + line * lh, y1 = y0 + lh, room = lh * 1.5;
+  if (y1 + room > src.scrollTop + src.clientHeight) src.scrollTop = y1 + room - src.clientHeight;
+  else if (y0 - lh / 2 < src.scrollTop) src.scrollTop = Math.max(0, y0 - lh / 2);
+}
 function acReplace(from, to, text) {
   src.focus();
   src.setSelectionRange(from, to);
@@ -1462,6 +1471,7 @@ function acInsert(from, to, text, isSnip) {
     snip = { stops: stops.map(([s, e]) => [from + s, from + e]), i: 0, len: src.value.length };
     src.setSelectionRange(...snip.stops[0]);
   }
+  revealCaret();
 }
 function acAccept(i) {
   const it = ac.items[i], { from, to } = ac.ctx;
@@ -1515,6 +1525,7 @@ src.addEventListener("keydown", e => {
       if (src.selectionStart >= cur[0] && src.selectionEnd <= cur[1]) {
         snip.i = Math.max(0, snip.i + (e.shiftKey ? -1 : 1));
         src.setSelectionRange(...snip.stops[snip.i]);
+        revealCaret();
         if (snip.i === snip.stops.length - 1) snip = null;
         return;
       }
