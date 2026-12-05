@@ -50,6 +50,13 @@
   #src { flex: 1; min-width: 0; resize: none; border: 0; padding: 10px 12px; font: 13px/1.55 Consolas, "BIZ UDGothic", "MS Gothic", monospace; background: #fff; color: var(--text); outline: none; tab-size: 4; white-space: pre; }
   #errors { color: var(--err); font-size: 12px; padding: 4px 12px; max-height: 90px; overflow: auto; background: #fff5f5; border-top: 1px solid var(--border); }
   #errors:empty { display: none; }
+  #hint { flex: none; height: 3.4em; overflow: hidden; padding: 3px 12px; font: 12px/1.45 "Segoe UI", Meiryo, sans-serif; color: var(--muted); background: #f3f8f5; border-top: 1px solid var(--border); }
+  #hint .sig { font-family: Consolas, "BIZ UDGothic", "MS Gothic", monospace; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #hint .sig .opt { color: var(--muted); }
+  #hint .sig .cur { color: #fff; background: var(--accent); border-radius: 3px; padding: 0 3px; }
+  #hint .about { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #hint .about b { color: var(--text); font-weight: 600; }
+  #hint code { font-family: Consolas, monospace; color: var(--text); }
   details { border-top: 1px solid var(--border); background: var(--panel); max-height: 45%; overflow: auto; }
   /* stays at the top of the open reference while it scrolls, so it can be folded from anywhere */
   summary { padding: 6px 12px; cursor: pointer; color: var(--muted); position: sticky; top: 0; z-index: 1; background: var(--panel); }
@@ -138,6 +145,7 @@
 <main>
   <section id="left">
     <div id="editor"><div id="gutter" aria-hidden="true"></div><textarea id="src" spellcheck="false"></textarea></div>
+    <div id="hint" aria-live="polite"></div>
     <div id="errors"></div>
     <details>
       <summary>記法リファレンス</summary>
@@ -920,6 +928,127 @@ function srcHighlight() {
 document.addEventListener("selectionchange", () => { if (document.activeElement === src) srcHighlight(); });
 src.addEventListener("focus", srcHighlight);
 src.addEventListener("blur", srcHighlight);
+
+// ---- syntax hint under the input: the grammar of the command on the caret's line, with the part
+// the caret is in highlighted and explained (like a signature help)
+const HINT = {
+  type:    { about: "左の命令名の枠の種類（四角の凡例）を定義します。命令行の 2 つ目の欄で使います", ex: 'type load fill=#d7e4bd legend="ロード命令"',
+             args: [["名前", "種類の名前。命令行「ラベル | 名前 | ステージ列」で使います"]] },
+  style:   { about: "ステージ（円柱）の見た目を定義します", ex: 'style miss fill=#c00000 text=#fff legend="ミス"',
+             args: [["名前", "スタイルの名前。EX{名前} や {名前} で使います（組み込み：stage / flush / bubble / hl）"]] },
+  set:     { about: "寸法・フォントなどを変えます。キー=値 を空白で区切って並べます", ex: "set slotW=80 rowH=28 font=Arial", args: [] },
+  vline:   { about: "縦の破線を引きます", ex: 'vline 3 top="t1" bottom="検証終了"', rest: true,
+             args: [["x …", "破線を引くスロット位置。空白で区切って何本でも書けます"]] },
+  text:    { about: "注釈テキストを置きます", ex: 'text 3 1.5 "ストール" color=#c00000',
+             args: [["x", "横位置（スロット）。align=left なら文字の左端、center なら中央"], ["y", "縦位置（行）。文字の縦の中心。k 行目の中央は k−0.5"], ['"文字"', "表示する文字。\\n で改行"]] },
+  arrow:   { about: "折れ線の矢印を引きます", ex: "arrow 2,0.5 -> 3,0.5 -> 3,1.5", rest: true,
+             args: [["x,y", "始点（スロット,行）"], ["->", "点の区切り"], ["x,y …", "次の点。-> で区切って何点でも書けます"]] },
+  brace:   { about: "図の右側に括弧とラベルを置きます", ex: 'brace 0 3 7 "ループ"',
+             args: [["y1", "括弧の上端（行の境目。k 行目の上端は k−1）"], ["y2", "括弧の下端（k 行目の下端は k）"], ["x", "括弧の横位置（スロット）"], ['"ラベル"', "括弧の右に出す文字"]] },
+  range:   { about: "命令名の列の左に括弧とラベル（命令数など）を出します", ex: 'range 1 5 "計{n}命令" skip=wrong',
+             args: [["開始", "最初の命令。5 = ラベルが「5 …」の命令、#5 = 上から 5 番目の命令行"], ["終了", "最後の命令。書き方は開始と同じ"], ['"ラベル"', "括弧の左に出す文字。自由に書けます。{n} と書いた所は範囲内の命令数になります（省略すると括弧だけ）"]] },
+  legend:  { about: "凡例の位置と大きさを決めます（プレビューの凡例をドラッグで移動、右下の角で拡大・縮小もできます）", ex: "legend 7 0 scale=1.5 ／ legend off",
+             args: [["x", "凡例の左上の横位置（スロット）。off と書くと凡例を出しません"], ["y", "凡例の左上の縦位置（行）"]] },
+  caption: { about: "図の下にキャプションを出します", ex: 'caption "図1 5段パイプライン"', args: [['"文字"', "キャプションの文字"]] },
+};
+const ROW_HINT = {
+  label: "命令名。先頭の数字が命令番号です（range で範囲を指すときに使います）",
+  type: "type で定義した種類（省略すると normal）。左の枠の色が変わります",
+  stages: "ステージ名を空白区切りで並べます：@n 開始スロット・EX{hl} スタイル指定・{flush} 文字無しの円柱・X*3 繰り返し・- 空き・... 省略",
+};
+const hintEl = $("hint");
+function hintKeyText(cmd, key) {
+  const d = cmd === "set" ? (AC_SET_DESC[key] ? `${AC_SET_DESC[key]}（既定 ${DEFAULTS[key] === "" || DEFAULTS[key] == null ? "自動" : DEFAULTS[key]}）` : null)
+    : (AC_KEYS[cmd] || {})[key] || (AC_FLAGS[cmd] || {})[key];
+  if (!d) return null;
+  const vals = key === "skip" ? "type で定義した種類の名前" : AC_ENUM[key] ? AC_ENUM[key].join(" / ") : AC_COLOR_KEYS.has(key) ? "#rrggbb や red など" : "";
+  return d + (vals ? `：${vals}` : "");
+}
+// one stage-list token -> what it means
+function hintStageTok(tok) {
+  if (/^@/.test(tok)) return [tok, "このスロットから描き始めます（@0 が左端）"];
+  if (tok === "-" || tok === "_") return [tok, "空きスロット（1 つ飛ばす）"];
+  if (/^(\.\.\.|…|・・・)$/.test(tok)) return [tok, "「・・・」（続けて書くと 1 つにまとまります）"];
+  if (/^(\.|・)$/.test(tok)) return [tok, "「・」"];
+  const m = tok.match(/^([^{}*]*)(?:\{([^}]*)\}?)?(?:\*(\d*))?$/);
+  if (!m) return [tok, "ステージ"];
+  const [, name, style, rep] = m, parts = [];
+  parts.push(name ? `ステージ ${name}` : "文字無しの円柱");
+  if (style !== undefined) parts.push(/^#/.test(style) ? `色 ${style} で塗る` : `スタイル ${style || "（名前か #色 を入力）"} で描く`);
+  else if (name) parts.push("既定スタイル stage");
+  if (rep !== undefined) parts.push(`${rep || "n"} 回繰り返す`);
+  return [tok, parts.join("・")];
+}
+function updateHint() {
+  const focused = document.activeElement === src;
+  const set = (sig, about) => { hintEl.innerHTML = `<div class="sig">${sig || "&nbsp;"}</div><div class="about">${about || "&nbsp;"}</div>`; };
+  const part = (s, cur, opt) => `<span class="${cur ? "cur" : opt ? "opt" : ""}">${esc(s)}</span>`;
+  if (!focused) return set("", "カーソルを置いた行の書き方がここに出ます");
+  const v = src.value, caret = src.selectionStart, ls = v.lastIndexOf("\n", caret - 1) + 1;
+  const le = v.indexOf("\n", caret), raw = v.slice(ls, le < 0 ? v.length : le), col = caret - ls;
+  const code = stripComment(raw);
+  if (!code.trim()) {
+    if (raw.trim()) return set(part("// コメント", false, true), "コメント行です（// 以降、または行頭 #）。図には影響しません");
+    return set(part("コマンド 引数 キー=値", false, true) + "　または　" + part("ラベル | 種類 | ステージ列", false, true),
+      "行頭にコマンド名（" + Object.keys(HINT).join(" / ") + "）か命令行を書きます。<b>Ctrl+Space</b> で候補を表示");
+  }
+  const t = code.trim();
+  // ---- instruction row
+  if (t.includes("|") && !/^(text|caption|brace|range)\b/.test(t)) {
+    const nSeg = (code.match(/\|/g) || []).length + 1, seg = (code.slice(0, col).match(/\|/g) || []).length;
+    const names = nSeg >= 3 ? ["ラベル", "種類", "ステージ列"] : ["ラベル", "ステージ列"], keys = nSeg >= 3 ? ["label", "type", "stages"] : ["label", "stages"];
+    const cur = Math.min(seg, names.length - 1);
+    const sig = names.map((n, i) => part(n, i === cur)).join(" | ") + (nSeg === 2 ? `　${part("（種類を省略した形。ラベル | 種類 | ステージ列 とも書けます）", false, true)}` : "");
+    let about = `<b>${names[cur]}</b>：${ROW_HINT[keys[cur]]}`;
+    if (keys[cur] === "stages") {
+      const bar = code.lastIndexOf("|"), tm = [...code.slice(bar + 1).matchAll(/\S+/g)]
+        .find(m => bar + 1 + m.index <= col && col <= bar + 1 + m.index + m[0].length);
+      if (tm) { const [tok, d] = hintStageTok(tm[0]); about = `<b>${esc(tok)}</b>：${esc(d)}`; }
+    }
+    return set(sig, about);
+  }
+  // ---- command line
+  const toks = [...code.matchAll(TOKEN_RE)].map(m => ({ s: m.index, e: m.index + m[0].length, key: m[1], str: m[0] }));
+  let cmd = toks[0].str.toLowerCase();
+  if (!HINT[cmd]) {
+    const cand = Object.keys(HINT).filter(c => c.startsWith(cmd));
+    if (cand.length === 1 && toks.length === 1) cmd = cand[0];
+    else return set(part(toks[0].str, false), `不明なコマンド "${esc(toks[0].str)}" です。命令行なら「ラベル | 種類 | ステージ列」のように | で区切ります`);
+  }
+  const H = HINT[cmd];
+  const at = toks.findIndex(k => k.s <= col && col <= k.e);         // the token the caret is on (or right after)
+  let curArg = -1, curKey = null, onCmd = at === 0;
+  if (at > 0 && toks[at].key) curKey = toks[at].key;
+  else if (!onCmd) {
+    // positional index: positional tokens before the caret (the one under the caret counts as current)
+    const posBefore = toks.slice(1).filter(k => !k.key && (at > 0 ? k.e < toks[at].s : k.e < col)).length;
+    if (cmd === "legend" && toks[1] && toks[1].str === "off") curArg = 0;
+    else if (cmd === "arrow") {
+      // on a token: "->" or a point (the first one is the start); in a gap: what comes after the previous token
+      const prev = toks.slice(1).filter(k => !k.key && k.e < col).pop();
+      if (at > 0) curArg = toks[at].str === "->" ? 1 : posBefore === 0 ? 0 : 2;
+      else curArg = !prev ? 0 : prev.str === "->" ? 2 : 1;
+    } else curArg = H.rest ? 0 : posBefore < H.args.length ? posBefore : -1;
+    if (cmd === "text" && at > 0 && toks[at].str === "bold") { curArg = -1; curKey = "bold"; }
+    if (cmd === "arrow" && at > 0 && toks[at].str === "dash") { curArg = -1; curKey = "dash"; }
+  }
+  const keyNames = cmd === "set" ? [] : Object.keys(AC_KEYS[cmd] || {});
+  const sig = part(cmd, onCmd) + " " + H.args.map((a, i) => part(a[0], i === curArg)).join(" ")
+    + keyNames.map(k => " " + part(k + "=" + (AC_QUOTED.has(k) ? '"…"' : "…"), k === curKey, true)).join("")
+    + Object.keys(AC_FLAGS[cmd] || {}).map(f => " " + part(f, f === curKey, true)).join("")
+    + (cmd === "set" ? part(curKey ? `${curKey}=…` : "キー=値 …", !!curKey) : "");
+  let about;
+  if (cmd === "legend" && toks[1] && toks[1].str === "off" && !onCmd) about = "<b>off</b>：凡例を出しません";
+  else if (curKey) about =`<b>${esc(curKey)}</b>：${esc(hintKeyText(cmd, curKey) || "このコマンドでは使えないキーです")}`;
+  else if (curArg >= 0 && H.args[curArg]) about = `<b>${esc(H.args[curArg][0])}</b>：${esc(H.args[curArg][1])}`;
+  else about = `${esc(H.about)}。例：<code>${esc(H.ex)}</code>`;
+  set(sig, about);
+}
+document.addEventListener("selectionchange", () => { if (document.activeElement === src) updateHint(); });
+src.addEventListener("input", updateHint);
+src.addEventListener("focus", updateHint);
+src.addEventListener("blur", updateHint);
+updateHint();
 
 // ---- size controls (slotW / rowH) <-> "set" line in the source
 const SIZE_KEYS = ["slotW", "rowH"];
@@ -2172,6 +2301,7 @@ const TOUR = [
     <li><b>PNG をクリップボードにコピー</b>：そのまま貼り付けられます</li></ul>
     保存の3つは、Chrome / Edge では保存場所とファイル名を選べます（前回の書き出し先が最初に開きます。入力テキストの保存先とは別に覚えます）。` },
   { sel: "#src", title: "入力欄", text: "ここに命令列や注釈をテキストで書きます。書き換えると右の図がすぐ描き直されます。<br>内容はブラウザに自動保存され、開き直すと戻ります。書き方は下の「記法リファレンス」を見てください。<br>入力中は候補（コマンド名・種類・スタイル・ステージ名・色など）が出ます。<b>Tab / Enter</b> で決定、<b>Ctrl+Space</b> でいつでも表示できます。" },
+  { sel: "#hint", fallback: "#src", title: "書き方のヒント", text: "カーソルがある行の書き方がここに出ます。1 行目がコマンドの書き方で、カーソルのいる部分が緑になります。2 行目はその部分の説明です（例：text の y なら「文字の縦の中心」）。" },
   { sel: "#errors", fallback: "#src", title: "エラー表示", text: "書き方に間違いがあると、入力欄の下に赤い欄が出て、何行目の何が問題かを表示します。間違えた部分は既定の見た目で描かれ、ほかの部分はそのまま表示されます。" },
   { sel: "details > summary", title: "記法リファレンス", text: "クリックすると、命令行・色・注釈・<code>set</code> のキーなど、入力欄の書き方の一覧が開きます。" },
   { sel: "#stage", title: "プレビュー", text: "入力欄の内容から描いた図です。書き出すとこの見た目のままファイルになります。<br>入力欄で編集しているあいだは、カーソルのある行が描いている部分を<b>緑の枠</b>（命令行のステージの上なら、そのステージを<b>オレンジの枠</b>）で囲みます。枠は書き出しには入りません。<br>凡例（<code>type</code> / <code>style</code> の説明）はマウスでドラッグして動かせます。離すと入力欄の <code>legend x y</code> 行が書き換わります（無ければ追加。<b>Ctrl+Z</b> で戻せます）。" },
