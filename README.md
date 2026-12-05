@@ -156,7 +156,7 @@
 | `set slotW=95 rowH=30.5 ...` | 寸法・フォントなど（下記） |
 | `vline 0 1 6` | 縦の破線（ステージと重なる部分は隠れる） |
 | `vline 3 top="t1" bottom="検証終了" color=#c00000 size=20` | 破線の上・下に文字（`\n` で改行。`color` は線と文字の色、`size` は文字の大きさ） |
-| `text x y "文字\n2行目" color=#f00 size=24 align=left\|center\|right border=#2e75b6 bold` | 注釈テキスト（y は縦中心）。`size` でその text の文字の大きさ（省略時は `set textSize=`） |
+| `text x y "文字\n2行目" color=#f00 size=24 align=left\|center\|right border=#2e75b6 borderW=3 bold` | 注釈テキスト（y は縦中心）。`size` でその text の文字の大きさ（省略時は `set textSize=`） |
 | `arrow x,y -> x,y -> x,y color=#4472c4 heads=end\|start\|both\|none` | 折れ線矢印 |
 | `brace y1 y2 x "ラベル" color=#0070c0 width=3` | 右側の括弧＋ラベル（`width=` は括弧の線の太さ、既定 2。`size=` は文字の大きさ） |
 | `range 1 5 "計{n}命令" color=#c00000 shape=bracket\|curly\|bar skip=wrong` | 命令名の列の左に括弧＋命令数（下記） |
@@ -196,7 +196,7 @@ range #3 #3 shape=bar            // # を付けると行番号（上から何番
 | フォント | `font`（メイリオ） | `set font=…`（命令名・凡例も一緒に変わる） |
 | 縦の位置 | y が文字の縦の中心（複数行なら全体の中心） | 変えられない |
 | 行間（`\n` で改行したとき） | 文字の大きさの 1.2 倍 | 変えられない |
-| 枠線の太さ | 2 | 変えられない |
+| 枠線の太さ | 2 | `borderW=4`（`border` と一緒に使う。太くすると枠と文字の間も広がる。`0` で線なし） |
 | 枠と文字の間の余白 | 左右 4、上下 3 | 変えられない |
 
 ### `set` のキー

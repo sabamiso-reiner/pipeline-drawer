@@ -175,7 +175,7 @@
           <tr><td><code>set slotW=95 rowH=30.5 ...</code></td><td>寸法・フォント等（下記）</td></tr>
           <tr><td><code>vline 0 1 6</code></td><td>縦の破線</td></tr>
           <tr><td><code>vline 3 top="t1" bottom="検証終了" color=#c00000 size=20</code></td><td>破線の上・下に文字（<code>\n</code> で改行。color は線と文字の色）</td></tr>
-          <tr><td><code>text x y "文字\n2行目" color=#f00 size=24 align=left|center|right border=#2e75b6 bold</code></td><td>注釈テキスト（y は縦中心）。<code>size</code> でその text の文字の大きさ、<code>set textSize=</code> ですべての text の大きさ</td></tr>
+          <tr><td><code>text x y "文字\n2行目" color=#f00 size=24 align=left|center|right border=#2e75b6 borderW=3 bold</code></td><td>注釈テキスト（y は縦中心）。<code>size</code> でその text の文字の大きさ、<code>set textSize=</code> ですべての text の大きさ</td></tr>
           <tr><td><code>arrow x,y -> x,y -> x,y color=#4472c4 heads=end|start|both|none</code></td><td>折れ線矢印</td></tr>
           <tr><td><code>brace y1 y2 x "ラベル" color=#0070c0 width=3</code></td><td>右側の括弧＋ラベル（<code>width=</code> は線の太さ、既定 2）</td></tr>
           <tr><td><code>range 1 5 "計{n}命令" skip=wrong</code></td><td>命令番号 1〜5 の行の左に括弧＋命令数（ラベルは自由に書け、<code>{n}</code> が命令数になる。<code>#2</code> なら 2 行目。<code>shape=curly|bar</code>）</td></tr>
@@ -398,6 +398,7 @@ function parse(src) {
           D.texts.push({ x: num(pos[0].str, "x"), y: num(pos[1].str, "y"), str: pos[2].str,
             color: kv.color || "#000000", size: kv.size ? num(kv.size, "size") : null,
             align: kv.align || "left", border: kv.border || null, fill: kv.fill || null,
+            borderW: kv.borderW !== undefined ? Math.max(0, num(kv.borderW, "borderW")) : null,
             bold: pos.slice(3).some(p => p.str === "bold") || kv.bold === "1" });
           break;
         }
@@ -662,9 +663,11 @@ function layout(D) {
     const ws = lines.map(l => measure(l, size, S.font, t.bold)), mw = Math.max(...ws);
     const x = X(t.x), cy = Y(t.y);
     if (t.border || t.fill) {
-      const bx = anchor === "start" ? x - 4 : anchor === "middle" ? x - mw / 2 - 4 : x - mw - 4;
-      P.push({ k: "rect", x: bx, y: cy - lines.length * lh / 2 - 3, w: mw + 8, h: lines.length * lh + 6,
-        fill: normColor(t.fill || "#ffffff"), stroke: t.border ? normColor(t.border) : "none", sw: 2 });
+      // the line is centred on the box edge: a thick border gets more room so it does not reach the text
+      const bw = t.borderW ?? 2, e = Math.max(0, bw - 2) / 2, px = 4 + e, py = 3 + e;
+      const bx = anchor === "start" ? x - px : anchor === "middle" ? x - mw / 2 - px : x - mw - px;
+      P.push({ k: "rect", x: bx, y: cy - lines.length * lh / 2 - py, w: mw + 2 * px, h: lines.length * lh + 2 * py,
+        fill: normColor(t.fill || "#ffffff"), stroke: t.border && bw > 0 ? normColor(t.border) : "none", sw: bw });
     }
     lines.forEach((l, i) => txt(x, cy + (i - (lines.length - 1) / 2) * lh, l, { size, color: t.color, bold: t.bold, anchor }));
     tag(from, t.ln);
@@ -674,7 +677,7 @@ function layout(D) {
   for (const b of D.braces) {
     const from = P.length;
     const x = X(b.x), y1 = Y(b.y1), y2 = Y(b.y2), bw = S.slotW * 0.08, c = normColor(b.color);
-    P.push({ k: "line", pts: [[x - bw, y1], [x, y1], [x, y2], [x - bw, y2]], stroke: c, sw: 2, heads: "none" });
+    P.push({ k: "line", pts: [[x - bw, y1], [x, y1], [x, y2], [x - bw, y2]], stroke: c, sw: b.width, heads: "none" });
     if (b.label) {
       const size = b.size || S.legendSize, lines = b.label.split("\n"), lh = size * 1.2, cy = (y1 + y2) / 2;
       lines.forEach((l, i) => txt(x + 10, cy + (i - (lines.length - 1) / 2) * lh, l, { size, color: c }));
@@ -1139,7 +1142,7 @@ const AC_CMDS = [
   { label: "style",   insert: 'style ${名前} fill=${#404040} legend="${凡例}"', desc: "ステージ（円柱）の見た目を定義", sig: 'style 名前 fill=#色 text=#色 stroke=#色 legend="凡例"' },
   { label: "set",     insert: "set ", desc: "寸法・フォントなど", sig: "set キー=値 キー=値 …", reopen: true },
   { label: "vline",   insert: "vline ${x}", desc: "縦の破線", sig: 'vline x … top="文字" bottom="文字" color=#色 size=数' },
-  { label: "text",    insert: 'text ${x} ${y} "${文字}"', desc: "注釈テキスト", sig: 'text x y "文字" color=#色 size=数 align=left|center|right border=#色 fill=#色 bold' },
+  { label: "text",    insert: 'text ${x} ${y} "${文字}"', desc: "注釈テキスト", sig: 'text x y "文字" color=#色 size=数 align=left|center|right border=#色 borderW=数 fill=#色 bold' },
   { label: "arrow",   insert: "arrow ${x1},${y1} -> ${x2},${y2}", desc: "折れ線矢印", sig: "arrow x,y -> x,y … color=#色 width=数 heads=end|start|both|none dash" },
   { label: "brace",   insert: 'brace ${y1} ${y2} ${x} "${ラベル}"', desc: "右側の括弧＋ラベル", sig: 'brace y1 y2 x "ラベル" color=#色 width=数 size=数' },
   { label: "range",   insert: 'range ${開始} ${終了} "${{n}命令}"', desc: "左側の範囲の括弧＋命令数", sig: 'range 開始 終了 "ラベル（{n}=命令数）" color=#色 width=数 size=数 shape=bracket|curly|bar skip=種類（開始・終了：5=命令番号、#5=行番号）' },
@@ -1160,7 +1163,7 @@ const AC_KEYS = {
   type:    { fill: "塗りの色", text: "文字の色", legend: "凡例の文字" },
   style:   { fill: "塗りの色", text: "文字の色", stroke: "線の色", legend: "凡例の文字" },
   vline:   { top: "線の上の文字", bottom: "線の下の文字", color: "線と文字の色", size: "文字の大きさ" },
-  text:    { color: "文字の色", size: "文字の大きさ", align: "揃え", border: "枠線の色", fill: "背景の色" },
+  text:    { color: "文字の色", size: "文字の大きさ", align: "揃え", border: "枠線の色", borderW: "枠線の太さ（既定 2）", fill: "背景の色" },
   arrow:   { color: "線の色", width: "線の太さ", heads: "矢じりの位置" },
   brace:   { color: "色", width: "括弧の線の太さ（既定 2）", size: "文字の大きさ" },
   range:   { color: "線と文字の色", width: "括弧の線の太さ（既定 2）", size: "文字の大きさ", shape: "括弧の形", skip: "数えない種類（, 区切り）" },
