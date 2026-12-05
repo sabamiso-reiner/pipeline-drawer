@@ -215,7 +215,7 @@ range #3 #3 shape=bar            // # を付けると行番号（上から何番
 | `font` / `stageFont` | メイリオ / Times New Roman | フォント |
 | `stroke` / `strokeW` | #000000 / 1.2 | 線の色・太さ |
 | `rowBorder` / `rowBorderW` | #1f3864 / 2 | 命令名の枠線の色・太さ |
-| `axis` | cycle | 下の時間軸のラベル（`none` で非表示） |
+| `axis` | cycle | 下の時間軸のラベル（`none` で非表示）。`text` などの文字や枠と重なるときは、矢印の先・線の下・左寄りの空いた場所へ自動でずれます |
 | `labels` | on | `off` で左の命令名の列を非表示 |
 | `slots` | 0 | 横のスロット数（0 なら自動） |
 | `pad` | 12 | 図の周りの余白 |

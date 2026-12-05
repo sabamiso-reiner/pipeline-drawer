@@ -615,12 +615,14 @@ function layout(D) {
   });
 
   // axis
+  let axLabel = null;
   if (S.axis !== "none") {
     const ax2 = X(maxSlot) + S.slotW * 0.9;
     const aw = 2.5, head = 4.5 * aw;   // arrowhead length = markerWidth × line width (see toSVG)
     P.push({ k: "line", pts: [[0, ay], [ax2, ay]], stroke: normColor(S.stroke), sw: aw, heads: "end" });
     // label above the line, ending where the arrowhead starts and clear of its top (text spans about ±0.6 × size)
     txt(ax2 - head - 2, ay - head / 2 - 3 - S.fontSize * 0.6, S.axis, { size: S.fontSize, font: S.stageFont, anchor: "end" });
+    axLabel = P[P.length - 1];
   }
 
   // legend
@@ -730,6 +732,19 @@ function layout(D) {
     txt((X(0) + X(maxSlot)) / 2 + rx / 2, cyBase, c.str, { size, color: c.color, anchor: "middle" });
     tag(P.length - 1, c.ln);
     cyBase += size * 0.6;
+  }
+
+  // keep the axis label ("cycle") off the text, boxes and stages the other commands drew: try above the line at its end
+  // (the usual place), past the arrowhead, below the line, then further left above the line, and take the first clear one
+  if (axLabel) {
+    const others = P.filter(p => p !== axLabel && (p.k === "text" || p.k === "rect" || p.k === "cyl")).map(pbox);
+    const clear = () => { const [a, b, c, d] = pbox(axLabel); return !others.some(o => a < o[2] && c > o[0] && b < o[3] && d > o[1]); };
+    const ax2 = axLabel.x, tip = X(maxSlot) + S.slotW * 0.9;
+    const above = axLabel.y, below = 2 * ay - above;                 // mirrored under the line
+    const spots = [[ax2, above, "end"], [tip + 6, ay, "start"], [ax2, below, "end"]];
+    for (let k = 1; k <= maxSlot + 1; k++) spots.push([ax2 - k * S.slotW, above, "end"], [ax2 - k * S.slotW, below, "end"]);
+    const first = spots.find(([x, y, anchor]) => { Object.assign(axLabel, { x, y, anchor }); return clear(); }) || spots[0];
+    Object.assign(axLabel, { x: first[0], y: first[1], anchor: first[2] });
   }
 
   // bounds
