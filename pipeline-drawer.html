@@ -435,8 +435,13 @@ function parse(src) {
           break;
         }
         case "legend":
-          if (pos[0] && pos[0].str === "off") D.legendOff = true;
-          else { D.legend = { x: num(pos[0]?.str, "legend x"), y: num(pos[1]?.str, "legend y") }; D.legendLn = i + 1; }
+          if (pos[0] && pos[0].str === "off") { D.legendOff = true; break; }
+          if (kv.scale !== undefined) {                              // "legend x y scale=1.5" / "legend scale=1.5": size of the whole legend
+            const s = num(kv.scale, "scale");
+            if (s <= 0) throw new Error("legend: scale は 0 より大きい数です");
+            D.legendScale = s; D.legendLn = i + 1;
+          }
+          if (pos.length || kv.scale === undefined) { D.legend = { x: num(pos[0]?.str, "legend x"), y: num(pos[1]?.str, "legend y") }; D.legendLn = i + 1; }
           break;
         case "caption":
           if (!pos.length) throw new Error('caption "文字" の形式です');
@@ -621,24 +626,25 @@ function layout(D) {
   let legendBox = null;
   if (!D.legendOff && D.legendOrder.length) {
     const lp = D.legend || { x: maxSlot + 0.6, y: 0 }, first = P.length;
-    const sw = S.slotW * 1.1, sh = S.rowH * 0.8;
+    const k = D.legendScale || 1;                                    // legend scale=…: everything in the legend grows from its top-left corner
+    const sw = S.slotW * 1.1 * k, sh = S.rowH * 0.8 * k;
     D.legendOrder.forEach((e, i) => {
       const at = P.length;
-      const x = X(lp.x), y = Y(lp.y) + i * S.rowH * S.legendGap, def = (e.kind === "style" ? D.styles : D.types)[e.name];
+      const x = X(lp.x), y = Y(lp.y) + i * S.rowH * S.legendGap * k, def = (e.kind === "style" ? D.styles : D.types)[e.name];
       if (e.kind === "style") {
         const st = D.styles[e.name], lh = sh, lrx = lh * S.cap;
         P.push({ k: "cyl", x, y, w: sw, h: lh, rx: lrx, fill: normColor(st.fill), face: lighten(st.fill, 0.3), stroke: normColor(st.stroke || S.stroke), sw: S.strokeW, label: "", color: "#000000", size: S.stageFontSize, font: S.stageFont });
       } else {
         P.push({ k: "rect", x, y, w: sw, h: sh, fill: normColor(def.fill), stroke: normColor(S.rowBorder), sw: S.rowBorderW });
       }
-      txt(x + sw + 6, y + sh / 2, "：" + def.legend, { size: S.legendSize });
+      txt(x + sw + 6 * k, y + sh / 2, "：" + def.legend, { size: S.legendSize * k });
       // the type / style line of this entry outlines the entry as one box
       for (const p of P.slice(at)) { p.refs = D.defLns[e.kind + ":" + e.name]; p.rgid = "lg" + i; }
     });
     tag(first, D.legendLn);
     // area of the legend in px, so the preview can drag it (lp: its position in slot / row units)
     const ps = P.slice(first);
-    legendBox = { lp, first, n: ps.length, x0: X(lp.x), y0: Y(lp.y), x1: Math.max(...ps.map(p => p.x + p.w)),
+    legendBox = { lp, scale: k, first, n: ps.length, x0: X(lp.x), y0: Y(lp.y), x1: Math.max(...ps.map(p => p.x + p.w)),
       y1: Math.max(...ps.map(p => p.k === "text" ? p.y + p.size * 0.65 : p.y + p.h)) };
   }
 
@@ -731,7 +737,8 @@ function layout(D) {
   }
   if (!isFinite(x0)) { x0 = y0 = 0; x1 = y1 = 100; }
   const pad = S.pad;
-  return { P, B: { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad }, grid: { ox, slotW: S.slotW, rowH: S.rowH }, legendBox };
+  return { P, B: { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad }, grid: { ox, slotW: S.slotW, rowH: S.rowH,
+    lw, lwFit: labelsOn ? Math.ceil(longest + 6 + 10) : 0, rows: n }, legendBox };   // lw / lwFit: label column width / the least that fits the labels
 }
 
 // ============================================================ SVG backend
@@ -2207,6 +2214,29 @@ const svgPoint = (svg, e) => {
   return pt.matrixTransform(svg.getScreenCTM().inverse());
 };
 const onLegend = (p, lb) => lb && p.x >= lb.x0 - 4 && p.x <= lb.x1 + 4 && p.y >= lb.y0 - 4 && p.y <= lb.y1 + 4;
+// the bottom-right corner of the legend: dragging it scales the whole legend (z: screen px per picture px)
+const onLegendCorner = (p, lb, z) => lb && Math.abs(p.x - (lb.x1 + 4)) <= 7 / z && Math.abs(p.y - (lb.y1 + 4)) <= 7 / z;
+
+// ---- scale the legend by dragging its corner; dropping it writes "legend x y scale=…"
+let lsDrag = null;   // { g, lb, s } while dragging
+function legendHandle(svg, lb, z) {
+  // a small square on the corner while the pointer is over the legend, so the corner can be found
+  svg.querySelector(".lg-handle")?.remove();
+  if (!lb) return;
+  const NS = "http://www.w3.org/2000/svg", r = document.createElementNS(NS, "rect"), h = 8 / z;
+  for (const [a, v] of Object.entries({ x: lb.x1 + 4 - h / 2, y: lb.y1 + 4 - h / 2, width: h, height: h, fill: "#fff", stroke: "#0a8f4a",
+    "stroke-width": 1.5, "vector-effect": "non-scaling-stroke", "pointer-events": "none", class: "lg-handle" })) r.setAttribute(a, v);
+  svg.append(r);
+}
+function legendScaleEnd(apply) {
+  if (!lsDrag) return;
+  const { lb, s } = lsDrag;
+  lsDrag = null;
+  preview.style.cursor = "";
+  $("coord").textContent = "x=–, y=–";
+  if (apply && s !== lb.scale) setLegendInSource(fmtPos(lb.lp.x), fmtPos(lb.lp.y), s);
+  render();
+}
 const fmtPos = v => String(Math.round(v * 10) / 10);
 
 // ---- drag the legend (the type / style descriptions) in the preview; dropping it rewrites "legend x y"
@@ -2218,8 +2248,8 @@ function legendDragPos(e) {
   return { x: snap(lgDrag.lp.x + (p.x - lgDrag.start.x) / g.slotW), y: snap(lgDrag.lp.y + (p.y - lgDrag.start.y) / g.rowH) };
 }
 // put "legend x y" into the source as one undoable edit: replace the last legend line, else add one after the last type / style line
-function setLegendInSource(x, y) {
-  const lines = src.value.split("\n"), text = `legend ${x} ${y}`;
+function setLegendInSource(x, y, scale = 1) {
+  const lines = src.value.split("\n"), text = `legend ${x} ${y}` + (Math.abs(scale - 1) > 1e-9 ? ` scale=${scale}` : "");
   let at = -1, def = -1;
   lines.forEach((ln, i) => {
     const code = stripComment(ln);
@@ -2237,9 +2267,59 @@ function setLegendInSource(x, y) {
     else acReplace(src.value.length, src.value.length, "\n" + text);
   }
 }
+// ---- drag the right edge of the label column (the instruction-name boxes) to change its width: "set labelW="
+let lwDrag = null;   // { cx, lw0, z, w } while dragging
+const svgScale = svg => svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+const onLabelEdge = (p, g, z) => g.lw > 0 && g.rows > 0 && Math.abs(p.x - g.lw) <= 5 / z && p.y >= 0 && p.y <= g.rows * g.rowH;
+// replace only the changed part of the input, so Ctrl+Z undoes it in one step
+function replaceSource(text) {
+  const a = src.value;
+  if (a === text) return;
+  let s = 0; while (s < a.length && s < text.length && a[s] === text[s]) s++;
+  let e = 0; while (e < a.length - s && e < text.length - s && a[a.length - 1 - e] === text[text.length - 1 - e]) e++;
+  acReplace(s, a.length - e, text.slice(s, text.length - e));
+}
+function labelDragDraw(w) {
+  // draw the picture as it would be with labelW=w, at the scale the drag started with (the source is written on drop)
+  const L = layout(parse(setKeyInSource(src.value, "labelW", w)));
+  preview.innerHTML = toSVG(L);
+  const svg = preview.querySelector("svg");
+  svg.setAttribute("width", f(L.B.w * lwDrag.z)); svg.setAttribute("height", f(L.B.h * lwDrag.z));
+}
+function labelDragEnd(apply) {
+  if (!lwDrag) return;
+  const { w, lw0 } = lwDrag;
+  lwDrag = null;
+  preview.style.cursor = "";
+  $("coord").textContent = "x=–, y=–";
+  if (apply && w !== lw0) replaceSource(setKeyInSource(src.value, "labelW", w));
+  render();
+}
+preview.addEventListener("dblclick", e => {
+  const svg = preview.querySelector("svg"); if (!svg || !current) return;
+  const g = current.L.grid;
+  if (!onLabelEdge(svgPoint(svg, e), g, svgScale(svg))) return;
+  replaceSource(setKeyInSource(src.value, "labelW", g.lwFit));   // fit the boxes to the longest name
+  render();
+});
 preview.addEventListener("pointerdown", e => {
   const svg = preview.querySelector("svg"); if (!svg || !current || e.button !== 0) return;
-  const p = svgPoint(svg, e), lb = current.L.legendBox;
+  const p = svgPoint(svg, e), lb = current.L.legendBox, g = current.L.grid, z = svgScale(svg);
+  if (onLegendCorner(p, lb, z)) {
+    e.preventDefault();
+    preview.setPointerCapture(e.pointerId);
+    lsDrag = { svg, g: svg.querySelector("g.legend"), lb, s: lb.scale };
+    svg.style.overflow = "visible";
+    preview.style.cursor = "nwse-resize";
+    return;
+  }
+  if (!onLegend(p, lb) && onLabelEdge(p, g, z)) {
+    e.preventDefault();
+    preview.setPointerCapture(e.pointerId);
+    lwDrag = { cx: e.clientX, lw0: g.lw, fit: g.lwFit, z, w: g.lw };
+    preview.style.cursor = "col-resize";
+    return;
+  }
   if (!onLegend(p, lb)) return;
   e.preventDefault();
   preview.setPointerCapture(e.pointerId);
@@ -2249,6 +2329,24 @@ preview.addEventListener("pointerdown", e => {
 });
 preview.addEventListener("pointermove", e => {
   const svg = preview.querySelector("svg"); if (!svg || !current) return;
+  if (lsDrag) {
+    // the corner follows the pointer: the larger of the horizontal / vertical stretch, in steps of 0.05
+    const { lb } = lsDrag, p = svgPoint(svg, e);
+    const r = Math.max((p.x - lb.x0) / (lb.x1 + 4 - lb.x0), (p.y - lb.y0) / (lb.y1 + 4 - lb.y0));
+    const s = Math.min(5, Math.max(0.3, Math.round(lb.scale * r * 20) / 20));
+    lsDrag.s = s;
+    const t = s / lb.scale;
+    lsDrag.g?.setAttribute("transform", `translate(${f(lb.x0)},${f(lb.y0)}) scale(${t}) translate(${f(-lb.x0)},${f(-lb.y0)})`);
+    legendHandle(svg, null);
+    $("coord").textContent = `凡例の大きさ → scale=${s}（Esc で取り消し）`;
+    return;
+  }
+  if (lwDrag) {
+    const want = Math.round(lwDrag.lw0 + (e.clientX - lwDrag.cx) / lwDrag.z), w = Math.max(lwDrag.fit, want);
+    if (w !== lwDrag.w) { lwDrag.w = w; labelDragDraw(w); }
+    $("coord").textContent = `命令の枠の幅 → labelW=${w}` + (want < lwDrag.fit ? "（これより狭くすると命令名が収まりません）" : "（Esc で取り消し）");
+    return;
+  }
   if (lgDrag) {
     const to = legendDragPos(e), g = current.L.grid;
     lgDrag.to = to;
@@ -2256,9 +2354,13 @@ preview.addEventListener("pointermove", e => {
     $("coord").textContent = `凡例 → legend ${fmtPos(to.x)} ${fmtPos(to.y)}（Alt で細かく）`;
     return;
   }
-  const p = svgPoint(svg, e), g = current.L.grid, over = onLegend(p, current.L.legendBox);
-  preview.style.cursor = over ? "grab" : "";
-  $("coord").textContent = `x=${((p.x - g.ox) / g.slotW).toFixed(2)}, y=${(p.y / g.rowH).toFixed(2)}` + (over ? "　ドラッグで凡例を移動" : "");
+  const p = svgPoint(svg, e), g = current.L.grid, z = svgScale(svg), lb = current.L.legendBox;
+  const corner = onLegendCorner(p, lb, z), over = !corner && onLegend(p, lb), edge = !corner && !over && onLabelEdge(p, g, z);
+  legendHandle(svg, corner || over ? lb : null, z);
+  preview.style.cursor = corner ? "nwse-resize" : over ? "grab" : edge ? "col-resize" : "";
+  $("coord").textContent = `x=${((p.x - g.ox) / g.slotW).toFixed(2)}, y=${(p.y / g.rowH).toFixed(2)}`
+    + (corner ? `　ドラッグで凡例を拡大・縮小（今 scale=${lb.scale}）` : over ? "　ドラッグで凡例を移動（右下の角で拡大・縮小）"
+      : edge ? `　ドラッグで命令の枠の幅を変更（今 ${g.lw}。ダブルクリックで命令名に合わせる）` : "");
 });
 function legendDragEnd(apply) {
   if (!lgDrag) return;
@@ -2267,13 +2369,18 @@ function legendDragEnd(apply) {
   preview.style.cursor = "";
   $("coord").textContent = "x=–, y=–";
   svg.style.overflow = "";
-  if (apply && to && (to.x !== lp.x || to.y !== lp.y)) { setLegendInSource(fmtPos(to.x), fmtPos(to.y)); render(); }
+  if (apply && to && (to.x !== lp.x || to.y !== lp.y)) { setLegendInSource(fmtPos(to.x), fmtPos(to.y), current.L.legendBox.scale); render(); }
   else render();
 }
-preview.addEventListener("pointerup", () => legendDragEnd(true));
-preview.addEventListener("pointercancel", () => legendDragEnd(false));
-preview.addEventListener("lostpointercapture", () => legendDragEnd(false));
-document.addEventListener("keydown", e => { if (e.key === "Escape" && lgDrag) legendDragEnd(false); });
+preview.addEventListener("pointerup", () => { legendDragEnd(true); labelDragEnd(true); legendScaleEnd(true); });
+preview.addEventListener("pointercancel", () => { legendDragEnd(false); labelDragEnd(false); legendScaleEnd(false); });
+preview.addEventListener("lostpointercapture", () => { legendDragEnd(false); labelDragEnd(false); legendScaleEnd(false); });
+preview.addEventListener("pointerleave", () => { const svg = preview.querySelector("svg"); if (svg && !lsDrag) legendHandle(svg, null); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && lgDrag) legendDragEnd(false);
+  if (e.key === "Escape" && lwDrag) labelDragEnd(false);
+  if (e.key === "Escape" && lsDrag) legendScaleEnd(false);
+});
 
 function download(blob, name) {
   const a = document.createElement("a");
@@ -2320,8 +2427,8 @@ const TOUR = [
   { sel: "#hint", fallback: "#src", title: "書き方のヒント", text: "カーソルがある行の書き方がここに出ます。1 行目がコマンドの書き方で、カーソルのいる部分が緑になります。2 行目はその部分の説明です（例：text の y なら「文字の縦の中心」）。" },
   { sel: "#errors", fallback: "#src", title: "エラー表示", text: "書き方に間違いがあると、入力欄の下に赤い欄が出て、何行目の何が問題かを表示します。間違えた部分は既定の見た目で描かれ、ほかの部分はそのまま表示されます。" },
   { sel: "details > summary", title: "記法リファレンス", text: "クリックすると、命令行・色・注釈・<code>set</code> のキーなど、入力欄の書き方の一覧が開きます。" },
-  { sel: "#stage", title: "プレビュー", text: "入力欄の内容から描いた図です。書き出すとこの見た目のままファイルになります。<br>入力欄で編集しているあいだは、カーソルのある行が描いている部分を<b>緑の枠</b>（命令行のステージの上なら、そのステージを<b>オレンジの枠</b>）で囲みます。枠は書き出しには入りません。<br>凡例（<code>type</code> / <code>style</code> の説明）はマウスでドラッグして動かせます。離すと入力欄の <code>legend x y</code> 行が書き換わります（無ければ追加。<b>Ctrl+Z</b> で戻せます）。" },
-  { sel: "#coord", title: "座標", text: "プレビューの上でマウスを動かすと、その位置の座標（x = スロット、y = 行）が出ます。<code>text</code> や <code>arrow</code> の位置を決めるときに使います。" },
+  { sel: "#stage", title: "プレビュー", text: "入力欄の内容から描いた図です。書き出すとこの見た目のままファイルになります。<br>入力欄で編集しているあいだは、カーソルのある行が描いている部分を<b>緑の枠</b>（命令行のステージの上なら、そのステージを<b>オレンジの枠</b>）で囲みます。枠は書き出しには入りません。<br>凡例（<code>type</code> / <code>style</code> の説明）はマウスでドラッグして動かせます。離すと入力欄の <code>legend x y</code> 行が書き換わります（無ければ追加。<b>Ctrl+Z</b> で戻せます）。凡例の右下の角をドラッグすると凡例全体を拡大・縮小できます（<code>scale=</code>）。<br>命令名の四角の右端をドラッグすると枠の横幅が変わり、<code>set labelW=…</code> が書き換わります（ダブルクリックで命令名に合わせる）。" },
+  { sel: "#coord", title: "座標", text: "プレビューの上でマウスを動かすと、その位置の座標（x = スロット、y = 行）が出ます。<code>text</code> や <code>arrow</code> の位置を決めるときに使います。<br>ツールバーの「座標軸」がオンのあいだは、プレビューに x・y の軸と目盛り、原点 0 を描きます（書き出す図には入りません）。" },
   { sel: "#info", title: "図の情報・お知らせ", text: "行数と図の大きさ（px）を表示します。保存やコピーをしたときは、ここに数秒お知らせが出ます。" },
   { sel: "#helpBtn", title: "使い方", text: "この説明をもう一度見たいときは、このボタンを押してください。<br>操作：<b>→ / Enter</b> 次へ、<b>←</b> 戻る、<b>Esc</b> 閉じる" },
 ];
