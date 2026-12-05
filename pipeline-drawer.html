@@ -1298,6 +1298,7 @@ function acContext() {
     const key = (beforeWord.match(/([A-Za-z_][\w.-]*)=$/) || [])[1];
     if (!key) return null;
     if (AC_COLOR_KEYS.has(key)) return ctx(acColorItems(C), true, sig);
+    if (key === "skip") return ctx(typeItems(), true, sig);
     if (AC_ENUM[key]) return ctx(AC_ENUM[key].map(x => ({ label: x, insert: /\s/.test(x) ? `"${x}"` : x, kind: "値" })), true, sig);
     return null;
   }
