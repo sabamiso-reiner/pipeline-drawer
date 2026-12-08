@@ -140,6 +140,7 @@
       <button role="menuitem" id="exSvg">SVG で保存</button>
       <hr>
       <button role="menuitem" id="cpPng">PNG をクリップボードにコピー</button>
+      <button role="menuitem" id="cpPptx" title="PowerPoint の図形（グループ）としてコピーします。補助スクリプト pptx-clipboard-helper.cmd を起動しておく必要があります">PPTX の図形をクリップボードにコピー</button>
     </div>
   </div>
   <button id="helpBtn" title="画面の各部分の使い方を順番に説明します">？ 使い方</button>
@@ -2540,7 +2541,8 @@ const TOUR = [
   { sel: "#exBtn", title: "図を書き出し", text: `完成した図をファイルにします。<ul>
     <li><b>PPTX で保存</b>：PowerPoint で図形として編集できる形。図全体が 1 つのグループになります（個別に直すときはグループ解除）。インターネット接続が必要</li>
     <li><b>PNG で保存</b> / <b>SVG で保存</b>：画像として保存</li>
-    <li><b>PNG をクリップボードにコピー</b>：そのまま貼り付けられます</li></ul>
+    <li><b>PNG をクリップボードにコピー</b>：そのまま貼り付けられます</li>
+    <li><b>PPTX の図形をクリップボードにコピー</b>：PowerPoint に貼ると、編集できる図形のグループになります。先に <code>pptx-clipboard-helper.cmd</code> を起動しておく必要があります（Windows + PowerPoint）</li></ul>
     保存の3つは、Chrome / Edge では保存場所とファイル名を選べます（前回の書き出し先が最初に開きます。入力テキストの保存先とは別に覚えます）。` },
   { sel: "#src", title: "入力欄", text: "ここに命令列や注釈をテキストで書きます。書き換えると右の図がすぐ描き直されます。<br>内容はブラウザに自動保存され、開き直すと戻ります。書き方は下の「記法リファレンス」を見てください。<br>入力中は候補（コマンド名・種類・スタイル・ステージ名・色など）が出ます。<b>Tab / Enter</b> で決定、<b>Ctrl+Space</b> でいつでも表示できます。" },
   { sel: "#hint", fallback: "#src", title: "書き方のヒント", text: "カーソルがある行の書き方がここに出ます。1 行目がコマンドの書き方で、カーソルのいる部分が緑になります。2 行目はその部分の説明です（例：text の y なら「文字の縦の中心」）。" },
@@ -2655,6 +2657,24 @@ $("cpPng").onclick = async () => {
   catch (e) { alert("コピーできませんでした: " + e.message); }
 };
 $("exPptx").onclick = () => exportFile("pptx", () => toPPTX(current.L, current.D.set));
+// copy as native PowerPoint shapes: a browser cannot write PowerPoint's clipboard formats, so the PPTX is
+// handed to pptx-clipboard-helper.ps1 on this PC, which opens it in PowerPoint (no window) and copies the group
+const HELPER = "http://localhost:47615";
+$("cpPptx").onclick = async () => {
+  let blob;
+  try { blob = await toPPTX(current.L, current.D.set); }
+  catch (e) { alert("コピーできませんでした: " + e.message); return; }
+  let res;
+  try { res = await fetch(HELPER + "/copy", { method: "POST", headers: { "Content-Type": EXPORT_TYPES.pptx.mime }, body: blob }); }
+  catch (e) {
+    alert("補助スクリプトにつながりませんでした。\n\nこのフォルダーの pptx-clipboard-helper.cmd をダブルクリックして起動し、"
+      + "ウィンドウを開いたままもう一度試してください（PowerPoint がインストールされた Windows が必要です）。");
+    return;
+  }
+  const r = await res.json().catch(() => ({ ok: false, error: `応答を読めませんでした（${res.status}）` }));
+  if (r.ok) flash("PPTX の図形をクリップボードにコピーしました（PowerPoint に貼り付けできます）");
+  else alert("コピーできませんでした: " + r.error);
+};
 // source save/open: file pickers (Chrome / Edge) so the user picks name and folder; otherwise ask for a name and download.
 // The shared picker id makes the browser reopen the folder used last time (e.g. my-inputs/).
 const PICKER = { types: [{ description: "Pipeline Drawer の入力テキスト", accept: { "text/plain": [".txt"] } }] };
