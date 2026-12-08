@@ -1543,7 +1543,7 @@ function revealCaret() {
   else if (y0 - lh / 2 < src.scrollTop) src.scrollTop = Math.max(0, y0 - lh / 2);
 }
 function acReplace(from, to, text) {
-  src.focus();
+  src.focus({ preventScroll: true });   // when the edit comes from the preview, focusing must not scroll the page (e.g. pinch-zoomed)
   src.setSelectionRange(from, to);
   acBusy = true;
   try {
@@ -2364,10 +2364,30 @@ function legendScaleEnd(apply) {
   lsDrag = null;
   preview.style.cursor = "";
   $("coord").textContent = "x=–, y=–";
-  if (apply && s !== lb.scale) setLegendInSource(fmtPos(lb.lp.x), fmtPos(lb.lp.y), s);
+  if (apply && s !== lb.scale) fromPreview(() => setLegendInSource(fmtPos(lb.lp.x), fmtPos(lb.lp.y), s));
   render();
 }
 const fmtPos = v => String(Math.round(v * 10) / 10);
+// write an edit made in the preview (a drag) into the source without moving the view: writing it focuses the input and
+// puts the caret on the changed line, which would scroll the input to that line and the preview to what it draws
+function fromPreview(edit) {
+  const st = $("stage"), keep = [src.scrollTop, src.scrollLeft, st.scrollTop, st.scrollLeft], B0 = current.L.B;
+  const back = () => { [src.scrollTop, src.scrollLeft, st.scrollTop, st.scrollLeft] = keep; };
+  edit();
+  hlLine = src.value.slice(0, src.selectionStart).split("\n").length;   // the outline of the changed line is already in view
+  render();
+  // moving what lies at the edge of the picture moves the picture's corner: scroll by as much, so the rest stays put
+  // (not when the zoom fits the picture to the view: then the scale changes too, and the whole picture is in view anyway)
+  const svg = preview.querySelector("svg"), B1 = current.L.B;
+  if ($("zoom").value !== "fit" && svg) {
+    const z = svgScale(svg);
+    keep[3] = Math.max(0, keep[3] + (B0.x - B1.x) * z); keep[2] = Math.max(0, keep[2] + (B0.y - B1.y) * z);
+  }
+  back();
+  // the input brings its caret into view a little later (and the delayed re-render may follow): undo those scrolls for a moment
+  src.addEventListener("scroll", back); st.addEventListener("scroll", back);
+  setTimeout(() => { src.removeEventListener("scroll", back); st.removeEventListener("scroll", back); }, 400);
+}
 
 // ---- drag the legend (the type / style descriptions) in the preview; dropping it rewrites "legend x y"
 let lgDrag = null;   // { svg, g, start, lp, to } while dragging
@@ -2423,7 +2443,7 @@ function labelDragEnd(apply) {
   lwDrag = null;
   preview.style.cursor = "";
   $("coord").textContent = "x=–, y=–";
-  if (apply && w !== lw0) replaceSource(setKeyInSource(src.value, "labelW", w));
+  if (apply && w !== lw0) fromPreview(() => replaceSource(setKeyInSource(src.value, "labelW", w)));
   render();
 }
 // ---- drag a text / arrow annotation in the preview; dropping it rewrites its coordinates in the source.
@@ -2541,16 +2561,20 @@ function annDragEnd(apply) {
   preview.style.cursor = "";
   $("coord").textContent = "x=–, y=–";
   svg.style.overflow = "";
-  if (apply && to && !(to.size && to.size === a.size)) setAnnInSource(a, to);   // a size drag that ends where it started changes nothing
-  render();
+  // a press that ends where it started (a touchpad press moves the pointer a little) writes nothing: writing focuses the input
+  if (apply && to && !annSame(a, to)) fromPreview(() => setAnnInSource(a, to));
+  else render();
 }
+const annSame = (a, to) => to.size ? to.size === a.size
+  : a.kind === "text" ? to.x === a.x && to.y === a.y
+  : a.kind === "brace" ? to.x === a.x && to.y1 === a.y1 && to.y2 === a.y2
+  : to.pts.every((p, i) => p[0] === a.pts[i][0] && p[1] === a.pts[i][1]);
 
 preview.addEventListener("dblclick", e => {
   const svg = preview.querySelector("svg"); if (!svg || !current) return;
   const g = current.L.grid;
   if (!onLabelEdge(svgPoint(svg, e), g, svgScale(svg))) return;
-  replaceSource(setKeyInSource(src.value, "labelW", g.lwFit));   // fit the boxes to the longest name
-  render();
+  fromPreview(() => replaceSource(setKeyInSource(src.value, "labelW", g.lwFit)));   // fit the boxes to the longest name
 });
 preview.addEventListener("pointerdown", e => {
   const svg = preview.querySelector("svg"); if (!svg || !current || e.button !== 0) return;
@@ -2660,7 +2684,7 @@ function legendDragEnd(apply) {
   preview.style.cursor = "";
   $("coord").textContent = "x=–, y=–";
   svg.style.overflow = "";
-  if (apply && to && (to.x !== lp.x || to.y !== lp.y)) { setLegendInSource(fmtPos(to.x), fmtPos(to.y), current.L.legendBox.scale); render(); }
+  if (apply && to && (to.x !== lp.x || to.y !== lp.y)) fromPreview(() => setLegendInSource(fmtPos(to.x), fmtPos(to.y), current.L.legendBox.scale));
   else render();
 }
 preview.addEventListener("pointerup", () => { annDragEnd(true); legendDragEnd(true); labelDragEnd(true); legendScaleEnd(true); });
