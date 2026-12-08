@@ -859,6 +859,7 @@ async function toPPTX(L, S) {
     let xml = await zip.file(file).async("string");
     xml = xml.replace(/<a:prstGeom prst="can">\s*(<a:avLst\s*\/>|<a:avLst>\s*<\/a:avLst>)/g,
       `<a:prstGeom prst="can"><a:avLst><a:gd name="adj" fmla="val ${adj}"/></a:avLst>`);
+    xml = groupShapes(xml, n + 2);
     zip.file(file, xml);
   }
   // repack without folder entries ([Content_Types].xml first), which some cloud editors reject
@@ -867,6 +868,29 @@ async function toPPTX(L, S) {
     .sort((a, b) => (b === "[Content_Types].xml") - (a === "[Content_Types].xml"));
   for (const k of names) out.file(k, await zip.file(k).async("uint8array"), { createFolders: false });
   return out.generateAsync({ type: "blob", compression: "DEFLATE", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation" });
+}
+
+// pptxgenjs cannot make groups: wrap every shape of the slide in one <p:grpSp> so the figure
+// moves and scales as a whole (ungroup in PowerPoint to edit single shapes). The group's child
+// space equals its own box, so the shapes keep their absolute coordinates.
+function groupShapes(xml, id) {
+  const head = xml.indexOf("</p:grpSpPr>") + "</p:grpSpPr>".length, tail = xml.lastIndexOf("</p:spTree>");
+  if (head < "</p:grpSpPr>".length || tail < head) return xml;
+  const body = xml.slice(head, tail);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const m of body.matchAll(/<a:xfrm([^>]*)>\s*<a:off x="(-?\d+)" y="(-?\d+)"\s*\/>\s*<a:ext cx="(\d+)" cy="(\d+)"\s*\/>/g)) {
+    let [x, y, w, h] = m.slice(2).map(Number);
+    const rot = Number((/rot="(-?\d+)"/.exec(m[1]) || [])[1] || 0) / 60000;
+    if (Math.round(rot / 90) % 2) { x += (w - h) / 2; y += (h - w) / 2; [w, h] = [h, w]; } // quarter turn: swap about the centre
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h);
+  }
+  if (!isFinite(x0)) return xml;
+  const [ox, oy, cx, cy] = [x0, y0, x1 - x0, y1 - y0].map(Math.round);
+  const box = `<a:off x="${ox}" y="${oy}"/><a:ext cx="${cx}" cy="${cy}"/>`;
+  return xml.slice(0, head)
+    + `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="Pipeline"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>`
+    + `<p:grpSpPr><a:xfrm>${box}<a:chOff x="${ox}" y="${oy}"/><a:chExt cx="${cx}" cy="${cy}"/></a:xfrm></p:grpSpPr>`
+    + body + `</p:grpSp>` + xml.slice(tail);
 }
 
 // ============================================================ UI
@@ -2514,7 +2538,7 @@ const TOUR = [
   { sel: "#rowHR", up: 1, title: "高さ", text: "1行の高さです。入力欄の <code>set</code> 行の <code>rowH=</code> が書き換わります。" },
   { sel: "#sizeReset", title: "既定に戻す", text: "幅と高さを既定値（95 / 30.5）に戻します。入力欄の <code>set</code> 行から <code>slotW</code> / <code>rowH</code> を消します。" },
   { sel: "#exBtn", title: "図を書き出し", text: `完成した図をファイルにします。<ul>
-    <li><b>PPTX で保存</b>：PowerPoint で図形として編集できる形（インターネット接続が必要）</li>
+    <li><b>PPTX で保存</b>：PowerPoint で図形として編集できる形。図全体が 1 つのグループになります（個別に直すときはグループ解除）。インターネット接続が必要</li>
     <li><b>PNG で保存</b> / <b>SVG で保存</b>：画像として保存</li>
     <li><b>PNG をクリップボードにコピー</b>：そのまま貼り付けられます</li></ul>
     保存の3つは、Chrome / Edge では保存場所とファイル名を選べます（前回の書き出し先が最初に開きます。入力テキストの保存先とは別に覚えます）。` },
