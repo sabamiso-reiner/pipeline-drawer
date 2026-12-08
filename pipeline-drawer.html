@@ -679,7 +679,7 @@ function layout(D) {
     lines.forEach((l, i) => txt(x, cy + (i - (lines.length - 1) / 2) * lh, l, { size, color: t.color, bold: t.bold, anchor }));
     tag(from, t.ln);
     const bs = P.slice(from).map(pbox);
-    anns.push({ kind: "text", ln: t.ln, from, n: P.length - from, x: t.x, y: t.y,
+    anns.push({ kind: "text", ln: t.ln, from, n: P.length - from, x: t.x, y: t.y, size, ax: x, ay: cy,   // ax, ay: the anchor in px
       box: [Math.min(...bs.map(b => b[0])), Math.min(...bs.map(b => b[1])), Math.max(...bs.map(b => b[2])), Math.max(...bs.map(b => b[3]))] });
   }
 
@@ -1076,7 +1076,7 @@ const HINT = {
   set:     { about: "寸法・フォントなどを変えます。キー=値 を空白で区切って並べます", ex: "set slotW=80 rowH=28 font=Arial", args: [] },
   vline:   { about: "縦の破線を引きます", ex: 'vline 3 top="t1" bottom="検証終了"', rest: true,
              args: [["x …", "破線を引くスロット位置。空白で区切って何本でも書けます"]] },
-  text:    { about: "注釈テキストを置きます（プレビューの文字をドラッグして移動もできます）", ex: 'text 3 1.5 "ストール" color=#c00000',
+  text:    { about: "注釈テキストを置きます（プレビューの文字をドラッグで移動、右下の角で拡大・縮小もできます）", ex: 'text 3 1.5 "ストール" color=#c00000',
              args: [["x", "横位置（スロット）。align=left なら文字の左端、center なら中央"], ["y", "縦位置（行）。文字の縦の中心。k 行目の中央は k−0.5"], ['"文字"', "表示する文字。\\n で改行"]] },
   arrow:   { about: "折れ線の矢印を引きます（プレビューの矢印をドラッグで全体を、○の点をドラッグでその点だけ移動できます）", ex: "arrow 2,0.5 -> 3,0.5 -> 3,1.5", rest: true,
              args: [["x,y", "始点（スロット,行）"], ["->", "点の区切り"], ["x,y …", "次の点。-> で区切って何点でも書けます"]] },
@@ -2439,6 +2439,8 @@ function annAt(p, z) {
     const a = anns[k];
     if (a.kind === "text") {
       const [x0, y0, x1, y1] = a.box, m = 3 / z;
+      // the bottom-right corner (a small square) scales the text: "size="
+      if (Math.abs(p.x - (x1 + m)) <= 7 / z && Math.abs(p.y - (y1 + m)) <= 7 / z) return { a, vi: -1, corner: true };
       if (p.x >= x0 - m && p.x <= x1 + m && p.y >= y0 - m && p.y <= y1 + m) return { a, vi: -1 };
       continue;
     }
@@ -2452,8 +2454,15 @@ function annAt(p, z) {
 // small circles on the points of the arrow under the pointer, so they can be found
 function annHandles(svg, hit, z) {
   svg.querySelectorAll(".an-handle").forEach(n => n.remove());
-  if (!hit || hit.a.kind !== "arrow") return;
+  if (!hit) return;
   const NS = "http://www.w3.org/2000/svg", g = current.L.grid;
+  if (hit.a.kind === "text") {
+    const r = document.createElementNS(NS, "rect"), h = 8 / z, [, , x1, y1] = hit.a.box, m = 3 / z;
+    for (const [k, v] of Object.entries({ x: x1 + m - h / 2, y: y1 + m - h / 2, width: h, height: h, fill: hit.corner ? "#0a8f4a" : "#fff", stroke: "#0a8f4a",
+      "stroke-width": 1.5, "vector-effect": "non-scaling-stroke", "pointer-events": "none", class: "an-handle" })) r.setAttribute(k, v);
+    svg.append(r);
+    return;
+  }
   hit.a.pts.forEach((pt, i) => {
     const [x, y] = annPx(g, pt), c = document.createElementNS(NS, "circle");
     for (const [k, v] of Object.entries({ cx: x, cy: y, r: (i === hit.vi ? 5 : 3.5) / z, fill: i === hit.vi ? "#0a8f4a" : "#fff", stroke: "#0a8f4a",
@@ -2465,6 +2474,14 @@ function annHandles(svg, hit, z) {
 // the same way, so its points keep their places relative to each other. Shift: move only horizontally or vertically
 function annDragPos(e) {
   const { svg, a, start, vi } = anDrag, g = current.L.grid, p = svgPoint(svg, e);
+  if (anDrag.corner) {
+    // the corner follows the pointer: the larger of the horizontal / vertical stretch from the anchor (whole sizes, 4〜200)
+    const [, , x1, y1] = a.box, rs = [];
+    if (y1 - a.ay > 2) rs.push((p.y - a.ay) / (y1 - a.ay));
+    if (x1 - a.ax > 8) rs.push((p.x - a.ax) / (x1 - a.ax));
+    const r = rs.length ? Math.max(...rs) : 1;
+    return { size: Math.min(200, Math.max(4, Math.round(a.size * r))) };
+  }
   let dx = (p.x - start.x) / g.slotW, dy = (p.y - start.y) / g.rowH;
   if (e.shiftKey) { if (Math.abs(dx * g.slotW) >= Math.abs(dy * g.rowH)) dy = 0; else dx = 0; }
   const step = e.altKey ? 100 : 10, snap = v => Math.round(v * step) / step;
@@ -2473,19 +2490,26 @@ function annDragPos(e) {
   const sx = snap(dx), sy = snap(dy);
   return { pts: a.pts.map(([x, y]) => [Math.round((x + sx) * 100) / 100, Math.round((y + sy) * 100) / 100]) };
 }
-const annSrcText = (a, to) => a.kind === "text" ? `text ${fmtCo(to.x)} ${fmtCo(to.y)}` : "arrow " + to.pts.map(([x, y]) => fmtCo(x) + "," + fmtCo(y)).join(" -> ");
+const annSrcText = (a, to) => to.size ? `size=${to.size}` : a.kind === "text" ? `text ${fmtCo(to.x)} ${fmtCo(to.y)}` : "arrow " + to.pts.map(([x, y]) => fmtCo(x) + "," + fmtCo(y)).join(" -> ");
 // rewrite the coordinates of the annotation on source line ln as one undoable edit (the rest of the line is kept)
 function setAnnInSource(a, to) {
   const lines = src.value.split("\n"), raw = lines[a.ln - 1];
   if (raw === undefined) return;
-  const code = stripComment(raw), toks = [...code.matchAll(TOKEN_RE)].filter(m => m[4] !== undefined).slice(1);   // positional, after the command
+  const code = stripComment(raw), at = lines.slice(0, a.ln - 1).reduce((n, l) => n + l.length + 1, 0);
+  if (to.size) {
+    // replace the value of size=, else add size= at the end of the command (before a comment)
+    const m = [...code.matchAll(TOKEN_RE)].find(m => m[1] === "size");
+    if (m) acReplace(at + m.index, at + m.index + m[0].length, `size=${to.size}`);
+    else { const e = code.trimEnd().length; acReplace(at + e, at + e, ` size=${to.size}`); }
+    return;
+  }
+  const toks = [...code.matchAll(TOKEN_RE)].filter(m => m[4] !== undefined).slice(1);   // positional, after the command
   const spans = a.kind === "text" ? toks.slice(0, 2).map((m, i) => [m, fmtCo(i ? to.y : to.x)])
     : toks.filter(m => /^-?[\d.]+,-?[\d.]+$/.test(m[4])).map((m, i) => [m, fmtCo(to.pts[i][0]) + "," + fmtCo(to.pts[i][1])]);
   if (!spans.length) return;
   const s0 = spans[0][0].index, e0 = spans.at(-1)[0].index + spans.at(-1)[0][0].length;
   let seg = code.slice(s0, e0);
   for (const [m, v] of [...spans].reverse()) seg = seg.slice(0, m.index - s0) + v + seg.slice(m.index - s0 + m[0].length);
-  const at = lines.slice(0, a.ln - 1).reduce((n, l) => n + l.length + 1, 0);
   acReplace(at + s0, at + e0, seg);
 }
 function annDragEnd(apply) {
@@ -2495,7 +2519,7 @@ function annDragEnd(apply) {
   preview.style.cursor = "";
   $("coord").textContent = "x=–, y=–";
   svg.style.overflow = "";
-  if (apply && to) setAnnInSource(a, to);
+  if (apply && to && !(to.size && to.size === a.size)) setAnnInSource(a, to);   // a size drag that ends where it started changes nothing
   render();
 }
 
@@ -2521,9 +2545,9 @@ preview.addEventListener("pointerdown", e => {
   if (hit) {
     e.preventDefault();
     preview.setPointerCapture(e.pointerId);
-    anDrag = { svg, a: hit.a, vi: hit.vi, g: svg.querySelector(`g.ann[data-ann="${current.L.anns.indexOf(hit.a)}"]`), start: p, to: null };
+    anDrag = { svg, a: hit.a, vi: hit.vi, corner: !!hit.corner, g: svg.querySelector(`g.ann[data-ann="${current.L.anns.indexOf(hit.a)}"]`), start: p, to: null };
     svg.style.overflow = "visible";
-    preview.style.cursor = hit.vi >= 0 ? "move" : "grabbing";
+    preview.style.cursor = hit.corner ? "nwse-resize" : hit.vi >= 0 ? "move" : "grabbing";
     return;
   }
   if (!onLegend(p, lb) && onLabelEdge(p, g, z)) {
@@ -2563,6 +2587,13 @@ preview.addEventListener("pointermove", e => {
   if (anDrag) {
     const to = annDragPos(e), g = current.L.grid, { a, vi } = anDrag;
     anDrag.to = to;
+    if (to.size) {
+      const t = to.size / a.size;
+      anDrag.g?.setAttribute("transform", `translate(${f(a.ax)},${f(a.ay)}) scale(${t}) translate(${f(-a.ax)},${f(-a.ay)})`);
+      annHandles(svg, null);
+      $("coord").textContent = `文字の大きさ → size=${to.size}（Esc で取り消し）`;
+      return;
+    }
     if (a.kind === "text") anDrag.g?.setAttribute("transform", `translate(${f((to.x - a.x) * g.slotW)},${f((to.y - a.y) * g.rowH)})`);
     else anDrag.g?.querySelector("polyline")?.setAttribute("points", to.pts.map(pt => annPx(g, pt).map(f).join(",")).join(" "));
     annHandles(svg, { a: { ...a, pts: to.pts || a.pts }, vi }, svgScale(svg));
@@ -2581,11 +2612,12 @@ preview.addEventListener("pointermove", e => {
   const over = !corner && !hit && onLegend(p, lb), edge = !corner && !hit && !over && onLabelEdge(p, g, z);
   legendHandle(svg, corner || over ? lb : null, z);
   annHandles(svg, hit, z);
-  preview.style.cursor = corner ? "nwse-resize" : hit ? (hit.vi >= 0 ? "move" : "grab") : over ? "grab" : edge ? "col-resize" : "";
+  preview.style.cursor = corner || hit?.corner ? "nwse-resize" : hit ? (hit.vi >= 0 ? "move" : "grab") : over ? "grab" : edge ? "col-resize" : "";
   $("coord").textContent = `x=${((p.x - g.ox) / g.slotW).toFixed(2)}, y=${(p.y / g.rowH).toFixed(2)}`
     + (corner ? `　ドラッグで凡例を拡大・縮小（今 scale=${lb.scale}）`
       : hit ? (hit.vi >= 0 ? `　ドラッグで矢印の ${hit.vi + 1} 点目だけを移動（今 ${hit.a.pts[hit.vi].map(fmtCo).join(",")}）`
-        : hit.a.kind === "text" ? `　ドラッグで文字を移動（今 ${fmtCo(hit.a.x)} ${fmtCo(hit.a.y)}）` : "　ドラッグで矢印全体を移動（○の点をドラッグするとその点だけ）")
+        : hit.corner ? `　ドラッグで文字を拡大・縮小（今 size=${hit.a.size}）`
+        : hit.a.kind === "text" ? `　ドラッグで文字を移動（今 ${fmtCo(hit.a.x)} ${fmtCo(hit.a.y)}。右下の角で拡大・縮小）` : "　ドラッグで矢印全体を移動（○の点をドラッグするとその点だけ）")
       : over ? "　ドラッグで凡例を移動（右下の角で拡大・縮小）"
       : edge ? `　ドラッグで命令の枠の幅を変更（今 ${g.lw}。ダブルクリックで命令名に合わせる）` : "");
 });
