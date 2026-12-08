@@ -76,6 +76,9 @@
       linear-gradient(-45deg, transparent 75%, #eef0f3 75%) -8px 0/16px 16px, #fff; }
   #preview svg { background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.15); display: block; }
   #status { padding: 4px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); background: var(--panel); display: flex; gap: 16px; }
+  /* one line always: a long hint over an annotation must not make the bar taller (that would shift the preview) */
+  #coord { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #info { flex: none; white-space: nowrap; }
   #ac { position: fixed; z-index: 50; min-width: 240px; max-width: min(460px, calc(100vw - 8px)); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.18); font: 12.5px/1.45 Consolas, "BIZ UDGothic", "MS Gothic", monospace; padding: 3px; }
   #ac[hidden] { display: none; }
   #acList { max-height: 220px; overflow: auto; }
