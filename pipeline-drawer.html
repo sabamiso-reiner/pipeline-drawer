@@ -2436,26 +2436,32 @@ function segDist(p, a, b) {
   return Math.hypot(p.x - a[0] - t * dx, p.y - a[1] - t * dy);
 }
 const annPx = (g, [x, y]) => [g.ox + x * g.slotW, y * g.rowH];
-// the annotation under the pointer (the one drawn last first: text covers arrows) -> { a, vi }, or null
+// the annotation under the pointer (the one drawn last first: text covers arrows) -> { a, vi }, or null.
+// First what is really under the pointer, then with a few px of slack: so a line ending next to a text box (an arrow's
+// head touching it) is grabbed as the line, not as the box's slack
 function annAt(p, z) {
-  const L = current.L, g = L.grid, anns = L.anns || [];
+  return annAtPass(p, z, false) || annAtPass(p, z, true);
+}
+function annAtPass(p, z, loose) {
+  const L = current.L, g = L.grid, anns = L.anns || [], m = loose ? 3 / z : 0;
+  const inBox = ([x0, y0, x1, y1]) => p.x >= x0 - m && p.x <= x1 + m && p.y >= y0 - m && p.y <= y1 + m;
   for (let k = anns.length - 1; k >= 0; k--) {
     const a = anns[k];
     if (a.kind === "text") {
-      const [x0, y0, x1, y1] = a.box, m = 3 / z;
+      const [, , x1, y1] = a.box, c = 3 / z;
       // the bottom-right corner (a small square) scales the text: "size="
-      if (Math.abs(p.x - (x1 + m)) <= 7 / z && Math.abs(p.y - (y1 + m)) <= 7 / z) return { a, vi: -1, corner: true };
-      if (p.x >= x0 - m && p.x <= x1 + m && p.y >= y0 - m && p.y <= y1 + m) return { a, vi: -1 };
+      if (Math.abs(p.x - (x1 + c)) <= 7 / z && Math.abs(p.y - (y1 + c)) <= 7 / z) return { a, vi: -1, corner: true };
+      if (inBox(a.box)) return { a, vi: -1 };
       continue;
     }
-    if (a.kind === "brace" && a.lbox) {
-      const [x0, y0, x1, y1] = a.lbox, m = 3 / z;
-      if (p.x >= x0 - m && p.x <= x1 + m && p.y >= y0 - m && p.y <= y1 + m) return { a, vi: -1 };
-    }
-    const q = a.pts.map(pt => annPx(g, pt));   // an arrow's points / a brace's two ends
-    const vi = q.findIndex(([x, y]) => Math.hypot(p.x - x, p.y - y) <= 7 / z);
+    if (a.kind === "brace" && a.lbox && inBox(a.lbox)) return { a, vi: -1 };
+    // an arrow's points / a brace's two ends. A point grabs at most a fifth of the segments beside it,
+    // so the middle of a short arrow still moves the whole arrow
+    const q = a.pts.map(pt => annPx(g, pt)), len = i => i > 0 && i < q.length ? Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]) : Infinity;
+    const vi = q.findIndex(([x, y], i) => Math.hypot(p.x - x, p.y - y) <= Math.min(6 / z, 0.2 * Math.min(len(i), len(i + 1))));
     if (vi >= 0) return { a, vi };
-    if (q.some((pt, i) => i && segDist(p, q[i - 1], pt) <= Math.max(5 / z, a.sw / 2 + 2))) return { a, vi: -1 };
+    const tol = loose ? Math.max(5 / z, a.sw / 2 + 2) : a.sw / 2 + 1 / z;
+    if (q.some((pt, i) => i && segDist(p, q[i - 1], pt) <= tol)) return { a, vi: -1 };
   }
   return null;
 }
