@@ -693,6 +693,10 @@ function layout(D) {
       lines.forEach((l, i) => txt(x + 10, cy + (i - (lines.length - 1) / 2) * lh, l, { size, color: c }));
     }
     tag(from, b.ln);
+    // pts: the two ends of the bracket (dragged one at a time); lbox: the label, which also grabs the whole brace
+    const ls = P.slice(from + 1).map(pbox);
+    anns.push({ kind: "brace", ln: b.ln, from, n: P.length - from, x: b.x, y1: b.y1, y2: b.y2, bw, sw: b.width, pts: [[b.x, b.y1], [b.x, b.y2]],
+      lbox: ls.length ? [Math.min(...ls.map(q => q[0])), Math.min(...ls.map(q => q[1])), Math.max(...ls.map(q => q[2])), Math.max(...ls.map(q => q[3]))] : null });
   }
 
   // ranges: a bracket left of the label column with the instruction count beside it.
@@ -1080,7 +1084,7 @@ const HINT = {
              args: [["x", "横位置（スロット）。align=left なら文字の左端、center なら中央"], ["y", "縦位置（行）。文字の縦の中心。k 行目の中央は k−0.5"], ['"文字"', "表示する文字。\\n で改行"]] },
   arrow:   { about: "折れ線の矢印を引きます（プレビューの矢印をドラッグで全体を、○の点をドラッグでその点だけ移動できます）", ex: "arrow 2,0.5 -> 3,0.5 -> 3,1.5", rest: true,
              args: [["x,y", "始点（スロット,行）"], ["->", "点の区切り"], ["x,y …", "次の点。-> で区切って何点でも書けます"]] },
-  brace:   { about: "図の右側に括弧とラベルを置きます", ex: 'brace 0 3 7 "ループ"',
+  brace:   { about: "図の右側に括弧とラベルを置きます（プレビューの括弧をドラッグで移動、○の端をドラッグで長さを変更できます）", ex: 'brace 0 3 7 "ループ"',
              args: [["y1", "括弧の上端（行の境目。k 行目の上端は k−1）"], ["y2", "括弧の下端（k 行目の下端は k）"], ["x", "括弧の横位置（スロット）"], ['"ラベル"', "括弧の右に出す文字"]] },
   range:   { about: "命令名の列の左に括弧とラベル（命令数など）を出します", ex: 'range 1 5 "計{n}命令" skip=wrong',
              args: [["開始", "最初の命令。5 = ラベルが「5 …」の命令、#5 = 上から 5 番目の命令行"], ["終了", "最後の命令。書き方は開始と同じ"], ['"ラベル"', "括弧の左に出す文字。自由に書けます。{n} と書いた所は範囲内の命令数になります（省略すると括弧だけ）"]] },
@@ -2444,14 +2448,18 @@ function annAt(p, z) {
       if (p.x >= x0 - m && p.x <= x1 + m && p.y >= y0 - m && p.y <= y1 + m) return { a, vi: -1 };
       continue;
     }
-    const q = a.pts.map(pt => annPx(g, pt));
+    if (a.kind === "brace" && a.lbox) {
+      const [x0, y0, x1, y1] = a.lbox, m = 3 / z;
+      if (p.x >= x0 - m && p.x <= x1 + m && p.y >= y0 - m && p.y <= y1 + m) return { a, vi: -1 };
+    }
+    const q = a.pts.map(pt => annPx(g, pt));   // an arrow's points / a brace's two ends
     const vi = q.findIndex(([x, y]) => Math.hypot(p.x - x, p.y - y) <= 7 / z);
     if (vi >= 0) return { a, vi };
     if (q.some((pt, i) => i && segDist(p, q[i - 1], pt) <= Math.max(5 / z, a.sw / 2 + 2))) return { a, vi: -1 };
   }
   return null;
 }
-// small circles on the points of the arrow under the pointer, so they can be found
+// small circles on the points of the arrow / the ends of the brace under the pointer (a square on a text's corner), so they can be found
 function annHandles(svg, hit, z) {
   svg.querySelectorAll(".an-handle").forEach(n => n.remove());
   if (!hit) return;
@@ -2486,11 +2494,18 @@ function annDragPos(e) {
   if (e.shiftKey) { if (Math.abs(dx * g.slotW) >= Math.abs(dy * g.rowH)) dy = 0; else dx = 0; }
   const step = e.altKey ? 100 : 10, snap = v => Math.round(v * step) / step;
   if (a.kind === "text") return { x: snap(a.x + dx), y: snap(a.y + dy) };
+  if (a.kind === "brace") {
+    // an end moves only up / down; the whole brace moves by a snapped delta, so its height stays
+    const b = vi === 0 ? { x: a.x, y1: snap(a.y1 + dy), y2: a.y2 } : vi === 1 ? { x: a.x, y1: a.y1, y2: snap(a.y2 + dy) }
+      : { x: Math.round((a.x + snap(dx)) * 100) / 100, y1: Math.round((a.y1 + snap(dy)) * 100) / 100, y2: Math.round((a.y2 + snap(dy)) * 100) / 100 };
+    return { ...b, pts: [[b.x, b.y1], [b.x, b.y2]] };
+  }
   if (vi >= 0) return { pts: a.pts.map((pt, i) => i === vi ? [snap(pt[0] + dx), snap(pt[1] + dy)] : pt) };
   const sx = snap(dx), sy = snap(dy);
   return { pts: a.pts.map(([x, y]) => [Math.round((x + sx) * 100) / 100, Math.round((y + sy) * 100) / 100]) };
 }
-const annSrcText = (a, to) => to.size ? `size=${to.size}` : a.kind === "text" ? `text ${fmtCo(to.x)} ${fmtCo(to.y)}` : "arrow " + to.pts.map(([x, y]) => fmtCo(x) + "," + fmtCo(y)).join(" -> ");
+const annSrcText = (a, to) => to.size ? `size=${to.size}` : a.kind === "text" ? `text ${fmtCo(to.x)} ${fmtCo(to.y)}`
+  : a.kind === "brace" ? `brace ${fmtCo(to.y1)} ${fmtCo(to.y2)} ${fmtCo(to.x)}` : "arrow " + to.pts.map(([x, y]) => fmtCo(x) + "," + fmtCo(y)).join(" -> ");
 // rewrite the coordinates of the annotation on source line ln as one undoable edit (the rest of the line is kept)
 function setAnnInSource(a, to) {
   const lines = src.value.split("\n"), raw = lines[a.ln - 1];
@@ -2505,6 +2520,7 @@ function setAnnInSource(a, to) {
   }
   const toks = [...code.matchAll(TOKEN_RE)].filter(m => m[4] !== undefined).slice(1);   // positional, after the command
   const spans = a.kind === "text" ? toks.slice(0, 2).map((m, i) => [m, fmtCo(i ? to.y : to.x)])
+    : a.kind === "brace" ? toks.slice(0, 3).map((m, i) => [m, fmtCo([to.y1, to.y2, to.x][i])])
     : toks.filter(m => /^-?[\d.]+,-?[\d.]+$/.test(m[4])).map((m, i) => [m, fmtCo(to.pts[i][0]) + "," + fmtCo(to.pts[i][1])]);
   if (!spans.length) return;
   const s0 = spans[0][0].index, e0 = spans.at(-1)[0].index + spans.at(-1)[0][0].length;
@@ -2595,9 +2611,17 @@ preview.addEventListener("pointermove", e => {
       return;
     }
     if (a.kind === "text") anDrag.g?.setAttribute("transform", `translate(${f((to.x - a.x) * g.slotW)},${f((to.y - a.y) * g.rowH)})`);
+    else if (a.kind === "brace") {
+      // redraw the bracket; the label stays centred beside it
+      const [x, y1] = annPx(g, to.pts[0]), [, y2] = annPx(g, to.pts[1]);
+      anDrag.g?.querySelector("polyline")?.setAttribute("points", [[x - a.bw, y1], [x, y1], [x, y2], [x - a.bw, y2]].map(q => q.map(f).join(",")).join(" "));
+      const tx = (to.x - a.x) * g.slotW, ty = ((to.y1 + to.y2) - (a.y1 + a.y2)) / 2 * g.rowH;
+      anDrag.g?.querySelectorAll("text").forEach(t => t.setAttribute("transform", `translate(${f(tx)},${f(ty)})`));
+    }
     else anDrag.g?.querySelector("polyline")?.setAttribute("points", to.pts.map(pt => annPx(g, pt).map(f).join(",")).join(" "));
     annHandles(svg, { a: { ...a, pts: to.pts || a.pts }, vi }, svgScale(svg));
-    $("coord").textContent = `${vi >= 0 ? `矢印の ${vi + 1} 点目` : a.kind === "text" ? "文字" : "矢印"} → ${annSrcText(a, to)}（Alt で細かく、Shift で縦・横だけ）`;
+    $("coord").textContent = `${vi >= 0 ? (a.kind === "brace" ? `括弧の${vi ? "下" : "上"}端` : `矢印の ${vi + 1} 点目`) : { text: "文字", brace: "括弧", arrow: "矢印" }[a.kind]}`
+      + ` → ${annSrcText(a, to)}（Alt で細かく${vi >= 0 && a.kind === "brace" ? "" : "、Shift で縦・横だけ"}）`;
     return;
   }
   if (lgDrag) {
@@ -2615,7 +2639,9 @@ preview.addEventListener("pointermove", e => {
   preview.style.cursor = corner || hit?.corner ? "nwse-resize" : hit ? (hit.vi >= 0 ? "move" : "grab") : over ? "grab" : edge ? "col-resize" : "";
   $("coord").textContent = `x=${((p.x - g.ox) / g.slotW).toFixed(2)}, y=${(p.y / g.rowH).toFixed(2)}`
     + (corner ? `　ドラッグで凡例を拡大・縮小（今 scale=${lb.scale}）`
-      : hit ? (hit.vi >= 0 ? `　ドラッグで矢印の ${hit.vi + 1} 点目だけを移動（今 ${hit.a.pts[hit.vi].map(fmtCo).join(",")}）`
+      : hit ? (hit.vi >= 0 && hit.a.kind === "brace" ? `　ドラッグで括弧の${hit.vi ? "下" : "上"}端だけを上下に移動（今 ${fmtCo(hit.vi ? hit.a.y2 : hit.a.y1)}）`
+        : hit.a.kind === "brace" ? `　ドラッグで括弧全体を移動（今 ${fmtCo(hit.a.y1)} ${fmtCo(hit.a.y2)} ${fmtCo(hit.a.x)}。○の端をドラッグすると長さを変更）`
+        : hit.vi >= 0 ? `　ドラッグで矢印の ${hit.vi + 1} 点目だけを移動（今 ${hit.a.pts[hit.vi].map(fmtCo).join(",")}）`
         : hit.corner ? `　ドラッグで文字を拡大・縮小（今 size=${hit.a.size}）`
         : hit.a.kind === "text" ? `　ドラッグで文字を移動（今 ${fmtCo(hit.a.x)} ${fmtCo(hit.a.y)}。右下の角で拡大・縮小）` : "　ドラッグで矢印全体を移動（○の点をドラッグするとその点だけ）")
       : over ? "　ドラッグで凡例を移動（右下の角で拡大・縮小）"
