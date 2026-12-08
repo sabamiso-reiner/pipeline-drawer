@@ -654,9 +654,12 @@ function layout(D) {
   }
 
   // arrows
+  // anns: the text / arrow annotations, so the preview can drag them (from / n: their items in P; pts / x, y: in slot / row units)
+  const anns = [];
   for (const a of D.arrows) {
     P.push({ k: "line", pts: a.pts.map(([x, y]) => [X(x), Y(y)]), stroke: normColor(a.color), sw: a.width, heads: a.heads, dash: a.dash });
     tag(P.length - 1, a.ln);
+    anns.push({ kind: "arrow", ln: a.ln, from: P.length - 1, n: 1, pts: a.pts, sw: a.width });
   }
 
   // text annotations (drawn after arrows so boxed text covers them)
@@ -675,6 +678,9 @@ function layout(D) {
     }
     lines.forEach((l, i) => txt(x, cy + (i - (lines.length - 1) / 2) * lh, l, { size, color: t.color, bold: t.bold, anchor }));
     tag(from, t.ln);
+    const bs = P.slice(from).map(pbox);
+    anns.push({ kind: "text", ln: t.ln, from, n: P.length - from, x: t.x, y: t.y,
+      box: [Math.min(...bs.map(b => b[0])), Math.min(...bs.map(b => b[1])), Math.max(...bs.map(b => b[2])), Math.max(...bs.map(b => b[3]))] });
   }
 
   // braces
@@ -758,7 +764,7 @@ function layout(D) {
   if (!isFinite(x0)) { x0 = y0 = 0; x1 = y1 = 100; }
   const pad = S.pad;
   return { P, B: { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad }, grid: { ox, slotW: S.slotW, rowH: S.rowH,
-    lw, lwFit: labelsOn ? Math.ceil(longest + 6 + 10) : 0, rows: n }, legendBox };   // lw / lwFit: label column width / the least that fits the labels
+    lw, lwFit: labelsOn ? Math.ceil(longest + 6 + 10) : 0, rows: n }, legendBox, anns };   // lw / lwFit: label column width / the least that fits the labels
 }
 
 // ============================================================ SVG backend
@@ -789,7 +795,8 @@ function toSVG(L) {
       body.push(`<text x="${f(p.x)}" y="${f(p.y)}" font-family='${esc(fam(p.font))}' font-size="${p.size}"${p.bold ? ' font-weight="bold"' : ""} fill="${p.color}" text-anchor="${p.anchor}" dominant-baseline="central" xml:space="preserve">${esc(p.str)}</text>`);
     }
   }
-  // group the legend so the preview can move it while it is being dragged
+  // group each text / arrow annotation and the legend, so the preview can move them while they are being dragged
+  (L.anns || []).forEach((a, k) => { body[a.from] = `<g class="ann" data-ann="${k}">` + body[a.from]; body[a.from + a.n - 1] += "</g>"; });
   const lb = L.legendBox;
   if (lb) body.splice(lb.first, lb.n, `<g class="legend">${body.slice(lb.first, lb.first + lb.n).join("")}</g>`);
   const defs = [...markers].map(([c, id]) => `<marker id="${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`).join("");
@@ -1069,9 +1076,9 @@ const HINT = {
   set:     { about: "寸法・フォントなどを変えます。キー=値 を空白で区切って並べます", ex: "set slotW=80 rowH=28 font=Arial", args: [] },
   vline:   { about: "縦の破線を引きます", ex: 'vline 3 top="t1" bottom="検証終了"', rest: true,
              args: [["x …", "破線を引くスロット位置。空白で区切って何本でも書けます"]] },
-  text:    { about: "注釈テキストを置きます", ex: 'text 3 1.5 "ストール" color=#c00000',
+  text:    { about: "注釈テキストを置きます（プレビューの文字をドラッグして移動もできます）", ex: 'text 3 1.5 "ストール" color=#c00000',
              args: [["x", "横位置（スロット）。align=left なら文字の左端、center なら中央"], ["y", "縦位置（行）。文字の縦の中心。k 行目の中央は k−0.5"], ['"文字"', "表示する文字。\\n で改行"]] },
-  arrow:   { about: "折れ線の矢印を引きます", ex: "arrow 2,0.5 -> 3,0.5 -> 3,1.5", rest: true,
+  arrow:   { about: "折れ線の矢印を引きます（プレビューの矢印をドラッグで全体を、○の点をドラッグでその点だけ移動できます）", ex: "arrow 2,0.5 -> 3,0.5 -> 3,1.5", rest: true,
              args: [["x,y", "始点（スロット,行）"], ["->", "点の区切り"], ["x,y …", "次の点。-> で区切って何点でも書けます"]] },
   brace:   { about: "図の右側に括弧とラベルを置きます", ex: 'brace 0 3 7 "ループ"',
              args: [["y1", "括弧の上端（行の境目。k 行目の上端は k−1）"], ["y2", "括弧の下端（k 行目の下端は k）"], ["x", "括弧の横位置（スロット）"], ['"ラベル"', "括弧の右に出す文字"]] },
@@ -2415,6 +2422,83 @@ function labelDragEnd(apply) {
   if (apply && w !== lw0) replaceSource(setKeyInSource(src.value, "labelW", w));
   render();
 }
+// ---- drag a text / arrow annotation in the preview; dropping it rewrites its coordinates in the source.
+// An arrow moves as a whole, or only one of its points when that point (a small circle) is dragged.
+let anDrag = null;   // { svg, a, g, start, vi, to } while dragging (vi: index of the dragged arrow point, or -1)
+const fmtCo = v => String(Math.round(v * 100) / 100);
+function segDist(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
+  const t = l ? Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.y - a[1]) * dy) / l)) : 0;
+  return Math.hypot(p.x - a[0] - t * dx, p.y - a[1] - t * dy);
+}
+const annPx = (g, [x, y]) => [g.ox + x * g.slotW, y * g.rowH];
+// the annotation under the pointer (the one drawn last first: text covers arrows) -> { a, vi }, or null
+function annAt(p, z) {
+  const L = current.L, g = L.grid, anns = L.anns || [];
+  for (let k = anns.length - 1; k >= 0; k--) {
+    const a = anns[k];
+    if (a.kind === "text") {
+      const [x0, y0, x1, y1] = a.box, m = 3 / z;
+      if (p.x >= x0 - m && p.x <= x1 + m && p.y >= y0 - m && p.y <= y1 + m) return { a, vi: -1 };
+      continue;
+    }
+    const q = a.pts.map(pt => annPx(g, pt));
+    const vi = q.findIndex(([x, y]) => Math.hypot(p.x - x, p.y - y) <= 7 / z);
+    if (vi >= 0) return { a, vi };
+    if (q.some((pt, i) => i && segDist(p, q[i - 1], pt) <= Math.max(5 / z, a.sw / 2 + 2))) return { a, vi: -1 };
+  }
+  return null;
+}
+// small circles on the points of the arrow under the pointer, so they can be found
+function annHandles(svg, hit, z) {
+  svg.querySelectorAll(".an-handle").forEach(n => n.remove());
+  if (!hit || hit.a.kind !== "arrow") return;
+  const NS = "http://www.w3.org/2000/svg", g = current.L.grid;
+  hit.a.pts.forEach((pt, i) => {
+    const [x, y] = annPx(g, pt), c = document.createElementNS(NS, "circle");
+    for (const [k, v] of Object.entries({ cx: x, cy: y, r: (i === hit.vi ? 5 : 3.5) / z, fill: i === hit.vi ? "#0a8f4a" : "#fff", stroke: "#0a8f4a",
+      "stroke-width": 1.5, "vector-effect": "non-scaling-stroke", "pointer-events": "none", class: "an-handle" })) c.setAttribute(k, v);
+    svg.append(c);
+  });
+}
+// the new position while dragging: text / a dragged point snap to 0.1 (Alt: 0.01); a whole arrow moves by a delta that snaps
+// the same way, so its points keep their places relative to each other. Shift: move only horizontally or vertically
+function annDragPos(e) {
+  const { svg, a, start, vi } = anDrag, g = current.L.grid, p = svgPoint(svg, e);
+  let dx = (p.x - start.x) / g.slotW, dy = (p.y - start.y) / g.rowH;
+  if (e.shiftKey) { if (Math.abs(dx * g.slotW) >= Math.abs(dy * g.rowH)) dy = 0; else dx = 0; }
+  const step = e.altKey ? 100 : 10, snap = v => Math.round(v * step) / step;
+  if (a.kind === "text") return { x: snap(a.x + dx), y: snap(a.y + dy) };
+  if (vi >= 0) return { pts: a.pts.map((pt, i) => i === vi ? [snap(pt[0] + dx), snap(pt[1] + dy)] : pt) };
+  const sx = snap(dx), sy = snap(dy);
+  return { pts: a.pts.map(([x, y]) => [Math.round((x + sx) * 100) / 100, Math.round((y + sy) * 100) / 100]) };
+}
+const annSrcText = (a, to) => a.kind === "text" ? `text ${fmtCo(to.x)} ${fmtCo(to.y)}` : "arrow " + to.pts.map(([x, y]) => fmtCo(x) + "," + fmtCo(y)).join(" -> ");
+// rewrite the coordinates of the annotation on source line ln as one undoable edit (the rest of the line is kept)
+function setAnnInSource(a, to) {
+  const lines = src.value.split("\n"), raw = lines[a.ln - 1];
+  if (raw === undefined) return;
+  const code = stripComment(raw), toks = [...code.matchAll(TOKEN_RE)].filter(m => m[4] !== undefined).slice(1);   // positional, after the command
+  const spans = a.kind === "text" ? toks.slice(0, 2).map((m, i) => [m, fmtCo(i ? to.y : to.x)])
+    : toks.filter(m => /^-?[\d.]+,-?[\d.]+$/.test(m[4])).map((m, i) => [m, fmtCo(to.pts[i][0]) + "," + fmtCo(to.pts[i][1])]);
+  if (!spans.length) return;
+  const s0 = spans[0][0].index, e0 = spans.at(-1)[0].index + spans.at(-1)[0][0].length;
+  let seg = code.slice(s0, e0);
+  for (const [m, v] of [...spans].reverse()) seg = seg.slice(0, m.index - s0) + v + seg.slice(m.index - s0 + m[0].length);
+  const at = lines.slice(0, a.ln - 1).reduce((n, l) => n + l.length + 1, 0);
+  acReplace(at + s0, at + e0, seg);
+}
+function annDragEnd(apply) {
+  if (!anDrag) return;
+  const { a, to, svg } = anDrag;
+  anDrag = null;
+  preview.style.cursor = "";
+  $("coord").textContent = "x=–, y=–";
+  svg.style.overflow = "";
+  if (apply && to) setAnnInSource(a, to);
+  render();
+}
+
 preview.addEventListener("dblclick", e => {
   const svg = preview.querySelector("svg"); if (!svg || !current) return;
   const g = current.L.grid;
@@ -2431,6 +2515,15 @@ preview.addEventListener("pointerdown", e => {
     lsDrag = { svg, g: svg.querySelector("g.legend"), lb, s: lb.scale };
     svg.style.overflow = "visible";
     preview.style.cursor = "nwse-resize";
+    return;
+  }
+  const hit = annAt(p, z);
+  if (hit) {
+    e.preventDefault();
+    preview.setPointerCapture(e.pointerId);
+    anDrag = { svg, a: hit.a, vi: hit.vi, g: svg.querySelector(`g.ann[data-ann="${current.L.anns.indexOf(hit.a)}"]`), start: p, to: null };
+    svg.style.overflow = "visible";
+    preview.style.cursor = hit.vi >= 0 ? "move" : "grabbing";
     return;
   }
   if (!onLegend(p, lb) && onLabelEdge(p, g, z)) {
@@ -2467,6 +2560,15 @@ preview.addEventListener("pointermove", e => {
     $("coord").textContent = `命令の枠の幅 → labelW=${w}` + (want < lwDrag.fit ? "（これより狭くすると命令名が収まりません）" : "（Esc で取り消し）");
     return;
   }
+  if (anDrag) {
+    const to = annDragPos(e), g = current.L.grid, { a, vi } = anDrag;
+    anDrag.to = to;
+    if (a.kind === "text") anDrag.g?.setAttribute("transform", `translate(${f((to.x - a.x) * g.slotW)},${f((to.y - a.y) * g.rowH)})`);
+    else anDrag.g?.querySelector("polyline")?.setAttribute("points", to.pts.map(pt => annPx(g, pt).map(f).join(",")).join(" "));
+    annHandles(svg, { a: { ...a, pts: to.pts || a.pts }, vi }, svgScale(svg));
+    $("coord").textContent = `${vi >= 0 ? `矢印の ${vi + 1} 点目` : a.kind === "text" ? "文字" : "矢印"} → ${annSrcText(a, to)}（Alt で細かく、Shift で縦・横だけ）`;
+    return;
+  }
   if (lgDrag) {
     const to = legendDragPos(e), g = current.L.grid;
     lgDrag.to = to;
@@ -2475,11 +2577,16 @@ preview.addEventListener("pointermove", e => {
     return;
   }
   const p = svgPoint(svg, e), g = current.L.grid, z = svgScale(svg), lb = current.L.legendBox;
-  const corner = onLegendCorner(p, lb, z), over = !corner && onLegend(p, lb), edge = !corner && !over && onLabelEdge(p, g, z);
+  const corner = onLegendCorner(p, lb, z), hit = !corner && annAt(p, z);
+  const over = !corner && !hit && onLegend(p, lb), edge = !corner && !hit && !over && onLabelEdge(p, g, z);
   legendHandle(svg, corner || over ? lb : null, z);
-  preview.style.cursor = corner ? "nwse-resize" : over ? "grab" : edge ? "col-resize" : "";
+  annHandles(svg, hit, z);
+  preview.style.cursor = corner ? "nwse-resize" : hit ? (hit.vi >= 0 ? "move" : "grab") : over ? "grab" : edge ? "col-resize" : "";
   $("coord").textContent = `x=${((p.x - g.ox) / g.slotW).toFixed(2)}, y=${(p.y / g.rowH).toFixed(2)}`
-    + (corner ? `　ドラッグで凡例を拡大・縮小（今 scale=${lb.scale}）` : over ? "　ドラッグで凡例を移動（右下の角で拡大・縮小）"
+    + (corner ? `　ドラッグで凡例を拡大・縮小（今 scale=${lb.scale}）`
+      : hit ? (hit.vi >= 0 ? `　ドラッグで矢印の ${hit.vi + 1} 点目だけを移動（今 ${hit.a.pts[hit.vi].map(fmtCo).join(",")}）`
+        : hit.a.kind === "text" ? `　ドラッグで文字を移動（今 ${fmtCo(hit.a.x)} ${fmtCo(hit.a.y)}）` : "　ドラッグで矢印全体を移動（○の点をドラッグするとその点だけ）")
+      : over ? "　ドラッグで凡例を移動（右下の角で拡大・縮小）"
       : edge ? `　ドラッグで命令の枠の幅を変更（今 ${g.lw}。ダブルクリックで命令名に合わせる）` : "");
 });
 function legendDragEnd(apply) {
@@ -2492,11 +2599,12 @@ function legendDragEnd(apply) {
   if (apply && to && (to.x !== lp.x || to.y !== lp.y)) { setLegendInSource(fmtPos(to.x), fmtPos(to.y), current.L.legendBox.scale); render(); }
   else render();
 }
-preview.addEventListener("pointerup", () => { legendDragEnd(true); labelDragEnd(true); legendScaleEnd(true); });
-preview.addEventListener("pointercancel", () => { legendDragEnd(false); labelDragEnd(false); legendScaleEnd(false); });
-preview.addEventListener("lostpointercapture", () => { legendDragEnd(false); labelDragEnd(false); legendScaleEnd(false); });
-preview.addEventListener("pointerleave", () => { const svg = preview.querySelector("svg"); if (svg && !lsDrag) legendHandle(svg, null); });
+preview.addEventListener("pointerup", () => { annDragEnd(true); legendDragEnd(true); labelDragEnd(true); legendScaleEnd(true); });
+preview.addEventListener("pointercancel", () => { annDragEnd(false); legendDragEnd(false); labelDragEnd(false); legendScaleEnd(false); });
+preview.addEventListener("lostpointercapture", () => { annDragEnd(false); legendDragEnd(false); labelDragEnd(false); legendScaleEnd(false); });
+preview.addEventListener("pointerleave", () => { const svg = preview.querySelector("svg"); if (svg && !lsDrag) legendHandle(svg, null); if (svg && !anDrag) annHandles(svg, null); });
 document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && anDrag) annDragEnd(false);
   if (e.key === "Escape" && lgDrag) legendDragEnd(false);
   if (e.key === "Escape" && lwDrag) labelDragEnd(false);
   if (e.key === "Escape" && lsDrag) legendScaleEnd(false);
