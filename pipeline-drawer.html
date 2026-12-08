@@ -2694,6 +2694,9 @@ preview.addEventListener("pointerup", () => { annDragEnd(true); legendDragEnd(tr
 preview.addEventListener("pointercancel", () => { annDragEnd(false); legendDragEnd(false); labelDragEnd(false); legendScaleEnd(false); });
 preview.addEventListener("lostpointercapture", () => { annDragEnd(false); legendDragEnd(false); labelDragEnd(false); legendScaleEnd(false); });
 preview.addEventListener("pointerleave", () => { const svg = preview.querySelector("svg"); if (svg && !lsDrag) legendHandle(svg, null); if (svg && !anDrag) annHandles(svg, null); });
+// while something is dragged in the preview, a second finger on a touchpad must not scroll or pinch-zoom the page
+// (the touchpad sends those as wheel events; a pinch has ctrlKey set)
+document.addEventListener("wheel", e => { if (anDrag || lgDrag || lsDrag || lwDrag) e.preventDefault(); }, { passive: false });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && anDrag) annDragEnd(false);
   if (e.key === "Escape" && lgDrag) legendDragEnd(false);
