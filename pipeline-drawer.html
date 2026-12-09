@@ -1067,7 +1067,17 @@ function srcHighlight() {
   }
   svg.append(g);
   // when the caret moves to another line, bring the outlined part into view if the preview is zoomed in
-  if (line !== hlLine) { hlLine = line; g.firstChild.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+  if (line !== hlLine) { hlLine = line; revealIn($("stage"), g.firstChild); }
+}
+// Like scrollIntoView({block:"nearest", inline:"nearest"}) but scrolls only the box st: scrollIntoView also
+// pans the pinch-zoomed page, which would yank the view from the input over to the preview while typing.
+function revealIn(st, el) {
+  if (!el) return;
+  const r = el.getBoundingClientRect(), s = st.getBoundingClientRect();
+  const top = s.top + st.clientTop, left = s.left + st.clientLeft;
+  const near = (a0, a1, v0, size) => a0 < v0 ? a0 - v0 : a1 > v0 + size ? Math.min(a1 - (v0 + size), a0 - v0) : 0;
+  st.scrollTop += near(r.top, r.bottom, top, st.clientHeight);
+  st.scrollLeft += near(r.left, r.right, left, st.clientWidth);
 }
 document.addEventListener("selectionchange", () => { if (document.activeElement === src) srcHighlight(); });
 src.addEventListener("focus", srcHighlight);
@@ -1504,7 +1514,7 @@ function acDraw() {
   if (ac.ctx.sig) { const c = document.createElement("code"); c.textContent = ac.ctx.sig; acFoot.append(c, document.createElement("br")); }
   acFoot.append(ac.enterOk ? "Tab / Enter 決定・↑↓ 選択・Esc 閉じる・Ctrl+Space 候補を表示"
     : "Tab で挿入・Enter で普通に改行・Esc 閉じる");
-  acList.children[ac.sel]?.scrollIntoView({ block: "nearest" });
+  revealIn(acList, acList.children[ac.sel]);
 }
 // screen position of a character in the textarea, measured with an invisible copy of its text
 function caretXY(pos) {
@@ -1532,7 +1542,7 @@ function acPlace() {
 function acMove(d) {
   ac.sel = (ac.sel + d + ac.items.length) % ac.items.length;
   [...acList.children].forEach((el, i) => el.classList.toggle("sel", i === ac.sel));
-  acList.children[ac.sel].scrollIntoView({ block: "nearest" });
+  revealIn(acList, acList.children[ac.sel]);
 }
 
 // replace [from, to) keeping the browser's undo history (execCommand), with a plain fallback
