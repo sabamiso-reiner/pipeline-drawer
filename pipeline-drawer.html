@@ -133,6 +133,7 @@
   <span class="sep"></span>
   <label class="size" title="ステージ1つの横幅（set slotW）">幅 <input type="range" id="slotWR" min="30" max="300" step="1"><input type="number" id="slotWN" min="10" max="1000" step="1"></label>
   <label class="size" title="1行の高さ（set rowH）">高さ <input type="range" id="rowHR" min="10" max="150" step="0.5"><input type="number" id="rowHN" min="5" max="500" step="0.5"></label>
+  <label title="図のすべての文字のフォント（set allFont）。「既定」は命令名・凡例＝font、ステージ＝stageFont">フォント <select id="allFontSel"><option value="">既定</option><option>メイリオ</option><option>游ゴシック</option><option>BIZ UDPゴシック</option><option>MS ゴシック</option><option>Noto Sans JP</option><option>游明朝</option><option>MS 明朝</option><option>Noto Serif JP</option><option>Arial</option><option>Times New Roman</option><option>Century</option></select></label>
   <button id="sizeReset" title="幅と高さを既定値に戻す（set 行から slotW / rowH を削除）">既定に戻す</button>
   <span class="sep"></span>
   <div class="menu" id="exMenu">
@@ -189,7 +190,7 @@
           <tr><td><code>//</code> または行頭 <code>#</code></td><td>コメント</td></tr>
         </table>
         <p><b>text の既定値</b>：大きさ＝<code>fontSize</code>（<code>size=</code> / <code>set textSize=</code> で変更）、色＝黒、<code>align=left</code>（x が左端）、太字なし、枠線なし、背景なし（<code>border</code> だけなら白）、フォント＝<code>font</code>、y は文字の縦の中心。変えられないもの：行間＝大きさの 1.2 倍、枠線の太さ＝2、枠と文字の余白＝左右 4・上下 3</p>
-        <p><b>set のキー</b>：<code>slotW rowH labelW(=命令名の枠の最小幅。長い名前は自動で広がる) labelGap fontSize stageFontSize textSize(=text の文字サイズ。既定は fontSize と同じ) legendSize legendGap font stageFont cylH cap stroke strokeW rowBorder rowBorderW axis(=cycle|none) labels(=on|off) slots pad pptx(=4:3|16:9) pptxX pptxY pptxW</code></p>
+        <p><b>set のキー</b>：<code>slotW rowH labelW(=命令名の枠の最小幅。長い名前は自動で広がる) labelGap fontSize stageFontSize textSize(=text の文字サイズ。既定は fontSize と同じ) legendSize legendGap font stageFont allFont(=図のすべての文字を同じフォントにする。font・stageFont より優先) cylH cap stroke strokeW rowBorder rowBorderW axis(=cycle|none) labels(=on|off) slots pad pptx(=4:3|16:9) pptxX pptxY pptxW</code></p>
       </div>
     </details>
   </section>
@@ -290,10 +291,12 @@ vline 0
 // ============================================================ parser
 const DEFAULTS = {
   slotW: 95, rowH: 30.5, labelW: 230, labelGap: 3, fontSize: 22, stageFontSize: 21, textSize: null,
-  legendSize: 26, legendGap: 1.3, font: "メイリオ", stageFont: "Times New Roman",
+  legendSize: 26, legendGap: 1.3, font: "メイリオ", stageFont: "Times New Roman", allFont: null,
   cylH: 0.9, cap: 0.3, stroke: "#000000", strokeW: 1.2, rowBorder: "#1f3864", rowBorderW: 2,
   axis: "cycle", labels: "on", slots: 0, pad: 12, pptx: "4:3", pptxX: null, pptxY: null, pptxW: null,
 };
+
+const FONT_CHOICES = ["メイリオ", "游ゴシック", "BIZ UDPゴシック", "MS ゴシック", "Noto Sans JP", "游明朝", "MS 明朝", "Noto Serif JP", "Arial", "Times New Roman", "Century"];   // the toolbar font menu offers the same list
 
 const TOKEN_RE = /([A-Za-z_][\w.-]*)=("(?:[^"\\]|\\.)*"|\S+)|"((?:[^"\\]|\\.)*)"|(\S+)/g;
 const unq = s => s.replace(/\\n/g, "\n").replace(/\\(.)/g, "$1");
@@ -553,7 +556,8 @@ function pbox(p) {
 }
 
 function layout(D) {
-  const S = D.set, P = [];
+  // allFont sets every font of the figure at once
+  const S = D.set.allFont ? { ...D.set, font: D.set.allFont, stageFont: D.set.allFont } : D.set, P = [];
   const labelsOn = S.labels !== "off";
   // label column: labelW is the minimum; widen it to fit the longest row label (6px left margin + right margin)
   const longest = Math.max(0, ...D.rows.map(r => r.label ? measure(r.label, S.fontSize, S.font, false) : 0));
@@ -1211,10 +1215,107 @@ function syncSizeControls(S) {
     const el = $(k + sfx);
     if (document.activeElement !== el) el.value = S[k];
   }
+  // font menu: a font typed in the input but not in the list gets its own entry
+  const fs = $("allFontSel"), f = S.allFont || "";
+  fs.querySelectorAll("option.typed").forEach(o => { if (o.value !== f) o.remove(); });
+  if (f && ![...fs.options].some(o => o.value === f)) {
+    const o = Object.assign(new Option(f, f), { className: "typed" });
+    o.style.fontFamily = fam(f);
+    fs.add(o);
+  }
+  fs.value = f;
 }
+// like PowerPoint, each font name in the menu is drawn in that font
+for (const o of $("allFontSel").options) if (o.value) o.style.fontFamily = fam(o.value);
+// "すべてのフォントを表示…": list every installed font (Local Font Access API, Chrome / Edge; asks permission once)
+const ALL_FONTS = "*all-fonts*";   // value of the menu entry that loads the list (not a font name)
+// Windows (GDI) family name of a face, read from its name table (nameID 1) — the name PowerPoint lists,
+// e.g. "Noto Sans CJK JP Black" / "Segoe UI Semibold". In a collection (.ttc) the face is found by its PostScript name.
+async function gdiFamily(font) {
+  const v = new DataView(await (await font.blob()).arrayBuffer());
+  const faces = v.getUint32(0) === 0x74746366 ? Array.from({ length: v.getUint32(8) }, (_, i) => v.getUint32(12 + 4 * i)) : [0];
+  for (const o of faces) {
+    let nt = -1;
+    for (let i = 0, n = v.getUint16(o + 4); i < n; i++) if (v.getUint32(o + 12 + 16 * i) === 0x6e616d65) nt = v.getUint32(o + 12 + 16 * i + 8);
+    if (nt < 0) continue;
+    const cnt = v.getUint16(nt + 2), so = nt + v.getUint16(nt + 4);
+    const get = id => {   // Windows platform; English if present, else the first language
+      let any = null;
+      for (let i = 0; i < cnt; i++) {
+        const r = nt + 6 + 12 * i;
+        if (v.getUint16(r) !== 3 || v.getUint16(r + 6) !== id) continue;
+        let str = "";
+        for (let k = 0, len = v.getUint16(r + 8), off = so + v.getUint16(r + 10); k < len; k += 2) str += String.fromCharCode(v.getUint16(off + k));
+        if (v.getUint16(r + 4) === 0x409) return str;
+        any ??= str;
+      }
+      return any;
+    };
+    if (faces.length === 1 || get(6) === font.postscriptName) return get(1);
+  }
+  return null;
+}
+const RIBBI = /^(regular|normal|bold|italic|bold italic|oblique|bold oblique)$/i;
+const GDI_CACHE_KEY = "pipeline-drawer.gdiFontNames";
+async function loadAllFonts(quiet) {
+  const fs = $("allFontSel");
+  let fonts;
+  try { fonts = await window.queryLocalFonts(); }
+  catch (e) { if (!quiet) flash("フォントの一覧を読めませんでした（許可されていないか、このブラウザでは使えません）"); return false; }
+  if (!fonts.length) { if (!quiet) flash("フォントの一覧が空でした（許可されていない可能性があります）"); return false; }
+  // families with weights besides regular / bold (e.g. Noto Sans CJK JP Black) list each weight separately, like PowerPoint
+  const multi = new Set(fonts.filter(f => !RIBBI.test(f.style)).map(f => f.family));
+  const upright = fonts.filter(f => multi.has(f.family) && !/italic|oblique/i.test(f.style));
+  let cache = {};
+  try { cache = JSON.parse(localStorage.getItem(GDI_CACHE_KEY)) || {}; } catch {}
+  const nameOf = f => !multi.has(f.family) ? f.family
+    : cache[f.postscriptName] || (/^(regular|normal|bold)$/i.test(f.style) ? f.family : `${f.family} ${f.style}`);   // guess until read
+  const fill = () => {
+    const keep = fs.value;
+    const names = [...new Set(fonts.filter(f => !multi.has(f.family) || upright.includes(f)).map(nameOf))]
+      .filter(n => !FONT_CHOICES.includes(n)).sort((a, b) => a.localeCompare(b, "ja"));
+    [...fs.options].find(o => o.value === ALL_FONTS)?.remove();
+    fs.querySelector("optgroup.all")?.remove();
+    const g = Object.assign(document.createElement("optgroup"), { label: "パソコンのすべてのフォント", className: "all" });
+    for (const n of names) { const o = new Option(n, n); o.style.fontFamily = fam(n); g.append(o); }
+    fs.append(g);
+    fs.querySelectorAll("option.typed").forEach(o => { if (names.includes(o.value)) o.remove(); });
+    fs.value = keep;
+    if (fs.value !== keep && current) syncSizeControls(current.D.set);   // the chosen font was renamed: show it as typed
+  };
+  fill();
+  // then read the exact Windows names in the background (remembered, so only new fonts are read next time)
+  (async () => {
+    let changed = false;
+    for (const f of upright) {
+      if (f.postscriptName in cache) continue;
+      try { cache[f.postscriptName] = (await gdiFamily(f)) || nameOf(f); } catch { cache[f.postscriptName] = nameOf(f); }
+      changed = true;
+    }
+    if (!changed) return;
+    try { localStorage.setItem(GDI_CACHE_KEY, JSON.stringify(cache)); } catch {}
+    fill();
+  })();
+  return true;
+}
+if (window.queryLocalFonts) {
+  $("allFontSel").append(new Option("すべてのフォントを表示…", ALL_FONTS));
+  navigator.permissions?.query({ name: "local-fonts" }).then(p => { if (p.state === "granted") loadAllFonts(true); }, () => {});
+}
+$("allFontSel").addEventListener("change", async e => {
+  const v = e.target.value;
+  if (v === ALL_FONTS) {
+    e.target.value = current?.D?.set.allFont || "";
+    if (await loadAllFonts(false)) e.target.showPicker?.();
+    return;
+  }
+  src.value = v ? setKeyInSource(src.value, "allFont", v) : removeKeyInSource(src.value, "allFont");
+  render();
+});
 // rewrite key=value in the source: replace existing "set ... key=" entries, else append to the last set line, else add a set line on top
 function setKeyInSource(text, key, val) {
-  const lines = text.split(/\r?\n/), re = new RegExp(`(^|\\s)${key}=\\S+`);
+  const lines = text.split(/\r?\n/), re = new RegExp(`(^|\\s)${key}=(?:"(?:[^"\\\\]|\\\\.)*"|\\S+)`);
+  if (/[\s"]/.test(String(val))) val = `"${String(val).replace(/["\\]/g, "\\$&")}"`;
   let hit = false, lastSet = -1;
   lines.forEach((ln, i) => {
     const code = stripComment(ln);
@@ -1232,7 +1333,7 @@ function setKeyInSource(text, key, val) {
 }
 // remove key=value from every set line; drop set lines left empty
 function removeKeyInSource(text, key) {
-  const re = new RegExp(`\\s*\\b${key}=\\S+`, "g");
+  const re = new RegExp(`\\s*\\b${key}=(?:"(?:[^"\\\\]|\\\\.)*"|\\S+)`, "g");
   return text.split(/\r?\n/).flatMap(ln => {
     const code = stripComment(ln);
     if (!/^\s*set\b/i.test(code)) return [ln];
@@ -1282,7 +1383,7 @@ const AC_CMDS = [
 const AC_SET_DESC = {
   slotW: "ステージ1つの横幅", rowH: "1行の高さ", labelW: "命令名の枠の最小幅", labelGap: "命令名の枠とステージの間隔",
   fontSize: "命令名の文字サイズ", stageFontSize: "ステージの文字サイズ", textSize: "text の文字サイズ（自動=fontSize）", legendSize: "凡例の文字サイズ", legendGap: "凡例の行間（倍率）",
-  font: "命令名・凡例のフォント", stageFont: "ステージのフォント", cylH: "円柱の高さの割合", cap: "円柱の端の楕円の割合",
+  font: "命令名・凡例のフォント", stageFont: "ステージのフォント", allFont: "図のすべての文字のフォント（font と stageFont より優先）", cylH: "円柱の高さの割合", cap: "円柱の端の楕円の割合",
   stroke: "線の色", strokeW: "線の太さ", rowBorder: "命令名の枠線の色", rowBorderW: "命令名の枠線の太さ",
   axis: "時間軸のラベル", labels: "命令名の列", slots: "横のスロット数（0=自動）", pad: "図の周りの余白",
   pptx: "PPTX のスライド比", pptxX: "PPTX 上の図の x（インチ）", pptxY: "PPTX 上の図の y（インチ）", pptxW: "PPTX 上の図の幅（インチ）",
@@ -1304,6 +1405,7 @@ const AC_ENUM = {
   align: ["left", "center", "right"], heads: ["end", "start", "both", "none"], axis: ["cycle", "none"], labels: ["on", "off"],
   pptx: ["4:3", "16:9"], shape: RANGE_SHAPES, font: ["メイリオ", "游ゴシック", "BIZ UDPゴシック", "MS ゴシック", "Arial"],
   stageFont: ["Times New Roman", "Century", "Arial", "メイリオ"],
+  allFont: FONT_CHOICES,
 };
 const AC_COLOR_KEYS = new Set(["fill", "text", "stroke", "color", "border", "rowBorder"]);
 const AC_PALETTE = ["#000000", "#ffffff", "#d9d9d9", "#404040", "#c00000", "#e46c0a", "#0070c0", "#4472c4", "#dbe5f1", "#fde9d9", "#d7e4bd"];
